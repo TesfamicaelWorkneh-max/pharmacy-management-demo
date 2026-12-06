@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "test": "node --test",
+    "test": "node --test src/modules/stock/stock-receipt.validation.test.js src/modules/stock/stock-receipt.calculations.test.js src/modules/stock/stock-receipt.repository.test.js src/modules/stock/stock-receipt.service.test.js",
     "db:seed": "node prisma/seed.js"
   },
   "keywords": [],

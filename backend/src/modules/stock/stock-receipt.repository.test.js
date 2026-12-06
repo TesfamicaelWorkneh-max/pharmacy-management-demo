@@ -1,0 +1,315 @@
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+
+import { prisma } from "../../config/database.js";
+import * as stockReceiptRepository from "./stock-receipt.repository.js";
+
+// Existing local test records.
+// Do not use these fixtures against production databases.
+const MANAGER_ID =
+  "93a54d36-24dc-426f-8580-bc9c2b1bf1b6";
+
+const PRODUCT_ID =
+  "d821c076-7aec-4ac4-a0bc-1693f31e2737";
+
+const BASE_UNIT_ID =
+  "6bf5326f-dd60-423b-97f5-9acd8962d9d2";
+
+const PURCHASE_UNIT_ID =
+  "c69673cb-c389-41b2-802c-c5736f9c3e5b";
+
+test("creates a draft receipt without creating inventory batches", async () => {
+  let receiptId;
+
+  const receiptNumber =
+    `SR-TEST-${randomBytes(5).toString("hex").toUpperCase()}`;
+
+  const initialBatchCount = await prisma.productBatch.count({
+    where: {
+      productId: PRODUCT_ID,
+    },
+  });
+
+  try {
+    // Create a draft receipt through the repository.
+    const createdReceipt =
+      await stockReceiptRepository.runTransaction(async (tx) => {
+        return stockReceiptRepository.createStockReceipt(
+          {
+            receiptNumber,
+            supplierName: "Integration Test Supplier",
+            supplierInvoiceNumber: null,
+            receivedAt: new Date(),
+            createdById: MANAGER_ID,
+
+            items: [
+              {
+                productId: PRODUCT_ID,
+                batchNumber: "INTEGRATION-TEST-BATCH",
+                purchaseUnitId: PURCHASE_UNIT_ID,
+                receivedQuantity: "2.000",
+                purchaseUnitConversion: "100.000000",
+                purchasePricePerPurchaseUnit: "100.00",
+                expiryDate: null,
+                notes: "Repository integration test",
+
+                unitPrices: [
+                  {
+                    productUnitId: BASE_UNIT_ID,
+                    sellingPrice: "2.50",
+                  },
+                ],
+              },
+            ],
+          },
+          tx
+        );
+      });
+
+    receiptId = createdReceipt.id;
+
+    // Verify the receipt record returned by the transaction.
+    assert.ok(receiptId);
+    assert.equal(createdReceipt.receiptNumber, receiptNumber);
+    assert.equal(createdReceipt.status, "DRAFT");
+
+    // Fetch relations after the transaction has committed.
+    const fullReceipt =
+      await stockReceiptRepository.findStockReceiptById(receiptId);
+
+    assert.ok(fullReceipt);
+    assert.equal(fullReceipt.items.length, 1);
+
+    // Verify the saved item.
+    const item = fullReceipt.items[0];
+
+    assert.equal(item.productId, PRODUCT_ID);
+    assert.equal(item.purchaseUnitId, PURCHASE_UNIT_ID);
+    assert.equal(Number(item.receivedQuantity), 2);
+    assert.equal(Number(item.purchaseUnitConversion), 100);
+
+    // Verify the selling price and its unit relationship.
+    assert.equal(item.unitPrices.length, 1);
+    assert.equal(item.unitPrices[0].productUnitId, BASE_UNIT_ID);
+    assert.equal(Number(item.unitPrices[0].sellingPrice), 2.5);
+
+    // Verify that the draft has no inventory batch.
+    assert.equal(item.productBatch, null);
+
+    // A draft receipt must not create inventory batches.
+    const finalBatchCount = await prisma.productBatch.count({
+      where: {
+        productId: PRODUCT_ID,
+      },
+    });
+
+    assert.equal(finalBatchCount, initialBatchCount);
+
+    console.log("Draft receipt created and verified:", receiptNumber);
+    console.log("Expected inventory quantity remains unchanged.");
+  } finally {
+    // Remove test records without touching existing inventory.
+    if (receiptId) {
+      await prisma.stockReceiptItemUnitPrice.deleteMany({
+        where: {
+          receiptItem: {
+            is: {
+              receiptId,
+            },
+          },
+        },
+      });
+
+      await prisma.stockReceiptItem.deleteMany({
+        where: {
+          receiptId,
+        },
+      });
+
+      await prisma.stockReceipt.delete({
+        where: {
+          id: receiptId,
+        },
+      });
+    }
+  }
+});
+
+test("updates a draft receipt and replaces its items without changing inventory", async () => {
+  let receiptId;
+
+  const receiptNumber =
+    `SR-UPDATE-TEST-${randomBytes(5).toString("hex").toUpperCase()}`;
+
+  const initialBatchCount = await prisma.productBatch.count({
+    where: {
+      productId: PRODUCT_ID,
+    },
+  });
+
+  try {
+    // Create the original draft receipt.
+    const createdReceipt =
+      await stockReceiptRepository.runTransaction(async (tx) => {
+        return stockReceiptRepository.createStockReceipt(
+          {
+            receiptNumber,
+            supplierName: "Original Supplier",
+            supplierInvoiceNumber: "INV-OLD-001",
+            receivedAt: new Date(),
+            createdById: MANAGER_ID,
+
+            items: [
+              {
+                productId: PRODUCT_ID,
+                batchNumber: "ORIGINAL-TEST-BATCH",
+                purchaseUnitId: PURCHASE_UNIT_ID,
+                receivedQuantity: "2.000",
+                purchaseUnitConversion: "100.000000",
+                purchasePricePerPurchaseUnit: "100.00",
+                expiryDate: null,
+                notes: "Original test item",
+
+                unitPrices: [
+                  {
+                    productUnitId: BASE_UNIT_ID,
+                    sellingPrice: "2.50",
+                  },
+                ],
+              },
+            ],
+          },
+          tx
+        );
+      });
+
+    receiptId = createdReceipt.id;
+
+    // Fetch the original item after the transaction commits.
+    const originalReceipt =
+      await stockReceiptRepository.findStockReceiptById(receiptId);
+
+    assert.ok(originalReceipt);
+    assert.equal(originalReceipt.items.length, 1);
+
+    const originalItemId = originalReceipt.items[0].id;
+
+    // Update the receipt header and replace all items.
+    await stockReceiptRepository.runTransaction(async (tx) => {
+      await stockReceiptRepository.lockStockReceipt(receiptId, tx);
+
+      return stockReceiptRepository.updateDraftStockReceipt(
+        receiptId,
+        {
+          supplierName: "Updated Supplier",
+          supplierInvoiceNumber: "INV-NEW-002",
+
+          items: [
+            {
+              productId: PRODUCT_ID,
+              batchNumber: "UPDATED-TEST-BATCH",
+              purchaseUnitId: PURCHASE_UNIT_ID,
+              receivedQuantity: "3.000",
+              purchaseUnitConversion: "100.000000",
+              purchasePricePerPurchaseUnit: "150.00",
+              expiryDate: null,
+              notes: "Updated test item",
+
+              unitPrices: [
+                {
+                  productUnitId: BASE_UNIT_ID,
+                  sellingPrice: "3.25",
+                },
+              ],
+            },
+          ],
+        },
+        tx
+      );
+    });
+
+    // Read the updated receipt after the transaction commits.
+    const updatedReceipt =
+      await stockReceiptRepository.findStockReceiptById(receiptId);
+
+    assert.ok(updatedReceipt);
+
+    // Verify receipt header.
+    assert.equal(updatedReceipt.supplierName, "Updated Supplier");
+    assert.equal(
+      updatedReceipt.supplierInvoiceNumber,
+      "INV-NEW-002"
+    );
+    assert.equal(updatedReceipt.status, "DRAFT");
+
+    // Verify the old item was replaced.
+    assert.equal(updatedReceipt.items.length, 1);
+
+    const updatedItem = updatedReceipt.items[0];
+
+    assert.notEqual(updatedItem.id, originalItemId);
+    assert.equal(updatedItem.productId, PRODUCT_ID);
+    assert.equal(updatedItem.batchNumber, "UPDATED-TEST-BATCH");
+    assert.equal(updatedItem.purchaseUnitId, PURCHASE_UNIT_ID);
+    assert.equal(Number(updatedItem.receivedQuantity), 3);
+    assert.equal(Number(updatedItem.purchaseUnitConversion), 100);
+    assert.equal(
+      Number(updatedItem.purchasePricePerPurchaseUnit),
+      150
+    );
+    assert.equal(updatedItem.notes, "Updated test item");
+
+    // Verify the replacement selling price.
+    assert.equal(updatedItem.unitPrices.length, 1);
+    assert.equal(
+      updatedItem.unitPrices[0].productUnitId,
+      BASE_UNIT_ID
+    );
+    assert.equal(
+      Number(updatedItem.unitPrices[0].sellingPrice),
+      3.25
+    );
+
+    // A draft update must not create inventory batches.
+    assert.equal(updatedItem.productBatch, null);
+
+    const finalBatchCount = await prisma.productBatch.count({
+      where: {
+        productId: PRODUCT_ID,
+      },
+    });
+
+    assert.equal(finalBatchCount, initialBatchCount);
+
+    console.log("Draft receipt updated and verified:", receiptNumber);
+    console.log("Old receipt item successfully replaced.");
+    console.log("Inventory quantity remains unchanged.");
+  } finally {
+    // Clean up test records.
+    if (receiptId) {
+      await prisma.stockReceiptItemUnitPrice.deleteMany({
+        where: {
+          receiptItem: {
+            is: {
+              receiptId,
+            },
+          },
+        },
+      });
+
+      await prisma.stockReceiptItem.deleteMany({
+        where: {
+          receiptId,
+        },
+      });
+
+      await prisma.stockReceipt.delete({
+        where: {
+          id: receiptId,
+        },
+      });
+    }
+  }
+});

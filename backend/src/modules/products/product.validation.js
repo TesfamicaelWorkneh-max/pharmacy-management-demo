@@ -5,25 +5,81 @@ import { z } from "zod";
 // DECIMAL VALIDATION HELPERS
 // --------------------------------------------------
 
-const decimal14_6 = z.coerce
-  .number()
-  .finite()
-  .positive("Conversion factor must be greater than zero.")
-  .max(99999999.999999, "Conversion factor exceeds the allowed maximum.")
-  .refine(
-    (value) => Number(value.toFixed(6)) === value,
-    "Conversion factor cannot have more than 6 decimal places."
+const createDecimalSchema = ({
+  maxIntegerDigits,
+  maxDecimalPlaces,
+  positive = false,
+}) => {
+  const decimalPattern = new RegExp(
+    `^\\d+(?:\\.\\d{1,${maxDecimalPlaces}})?$`
   );
 
-const reorderLevelSchema = z.coerce
-  .number()
-  .finite()
-  .nonnegative("Reorder level cannot be negative.")
-  .max(99999999999.999, "Reorder level exceeds the allowed maximum.")
-  .refine(
-    (value) => Number(value.toFixed(3)) === value,
-    "Reorder level cannot have more than 3 decimal places."
-  );
+  return z
+    .union([z.string(), z.number().finite()])
+    .transform((value) => String(value).trim())
+    .pipe(
+      z
+        .string()
+        .min(1, "A decimal value is required.")
+        .regex(
+          decimalPattern,
+          `Enter a valid decimal with at most ${maxDecimalPlaces} decimal places.`
+        )
+        .refine(
+          (value) => {
+            const integerPart = value.split(".")[0];
+
+            // Ignore leading zeros when checking the integer limit.
+            const normalizedInteger =
+              integerPart.replace(/^0+(?=\d)/, "");
+
+            return normalizedInteger.length <= maxIntegerDigits;
+          },
+          "The integer part exceeds the allowed maximum."
+        )
+        .refine(
+          (value) => {
+            if (!positive) return true;
+
+            return /[1-9]/.test(value);
+          },
+          "Value must be greater than zero."
+        )
+    );
+};
+
+// PostgreSQL Decimal(14, 6):
+// 8 integer digits and 6 decimal places.
+const decimal14_6 = createDecimalSchema({
+  maxIntegerDigits: 8,
+  maxDecimalPlaces: 6,
+  positive: true,
+});
+
+// PostgreSQL Decimal(14, 3):
+// 11 integer digits and 3 decimal places.
+const reorderLevelSchema = createDecimalSchema({
+  maxIntegerDigits: 11,
+  maxDecimalPlaces: 3,
+});
+
+// Normalize a validated decimal string for exact comparisons.
+// Examples:
+// "1.000" -> "1"
+// "001.500" -> "1.5"
+const normalizeDecimal = (value) => {
+  const [integerPart, decimalPart = ""] = String(value).split(".");
+
+  const normalizedInteger =
+    integerPart.replace(/^0+(?=\d)/, "");
+
+  const normalizedDecimal =
+    decimalPart.replace(/0+$/, "");
+
+  return normalizedDecimal
+    ? `${normalizedInteger}.${normalizedDecimal}`
+    : normalizedInteger;
+};
 
 // --------------------------------------------------
 // PRODUCT UNIT SCHEMA
@@ -83,7 +139,7 @@ export const createProductSchema = productFieldsSchema
   .extend({
     requiresPrescription: z.boolean().default(false),
 
-    reorderLevel: reorderLevelSchema.default(10),
+    reorderLevel: reorderLevelSchema.default("10"),
 
     units: z.array(productUnitSchema).min(1),
   })
@@ -92,6 +148,7 @@ export const createProductSchema = productFieldsSchema
       (unit) => unit.isBaseUnit
     );
 
+    // Exactly one base unit is required.
     if (baseUnits.length !== 1) {
       ctx.addIssue({
         code: "custom",
@@ -100,9 +157,10 @@ export const createProductSchema = productFieldsSchema
       });
     }
 
+    // Base unit conversion must equal exactly 1.
     if (
       baseUnits.length === 1 &&
-      baseUnits[0].conversionToBaseUnit !== 1
+      normalizeDecimal(baseUnits[0].conversionToBaseUnit) !== "1"
     ) {
       ctx.addIssue({
         code: "custom",
@@ -111,6 +169,7 @@ export const createProductSchema = productFieldsSchema
       });
     }
 
+    // Unit names must be unique within a product.
     const names = data.units.map(
       (unit) => unit.name.trim().toLowerCase()
     );
@@ -123,6 +182,7 @@ export const createProductSchema = productFieldsSchema
       });
     }
 
+    // Barcodes must be unique within a product.
     const barcodes = data.units
       .map((unit) => unit.barcode)
       .filter(Boolean);

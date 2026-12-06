@@ -74,10 +74,17 @@ router.patch(
 
 // Deactivate a packaging unit.
 router.delete(
-  "/:id/units/:unitId",
-
+  "/:id/units/:unitId/deactivate",
   authorize("MANAGER"),
   validateProductAndUnitId,
   productController.deactivateProductUnit
+);
+
+// Reactivate a packaging unit - Manager only.
+router.patch(
+  "/:id/units/:unitId/activate",
+  authorize("MANAGER"),
+  validateProductAndUnitId,
+  productController.reactivateProductUnit
 );
 export default router;

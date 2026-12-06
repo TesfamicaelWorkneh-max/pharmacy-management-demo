@@ -482,3 +482,51 @@ export const deactivateProductUnit = async (
     );
   });
 };
+// --------------------------------------------------
+// REACTIVATE PRODUCT UNIT
+// --------------------------------------------------
+
+export const reactivateProductUnit = async (
+  productId,
+  unitId
+) => {
+  return runTransactionWithRetry(async (tx) => {
+    // Lock the parent product to prevent concurrent unit changes.
+    await productRepository.lockProduct(productId, tx);
+
+    // Ensure the parent product exists and is active.
+    const product =
+      await getActiveProductForUnitManagement(productId, tx);
+
+    // Ensure this unit belongs to the requested product.
+    const unit =
+      await productRepository.findProductUnitById(
+        productId,
+        unitId,
+        tx
+      );
+
+    if (!unit) {
+      throw new AppError("Product unit not found.", 404);
+    }
+
+    if (unit.isActive) {
+      throw new AppError(
+        "Product unit is already active.",
+        409
+      );
+    }
+
+    // Prevent duplicate unit names within this product.
+    validateUniqueUnitName(product, unit.name, unitId);
+
+    // Ensure the retained barcode is still valid.
+    await validateUnitBarcode(unit.barcode, unitId, tx);
+
+    // Reactivate without changing the unit's other properties.
+    return productRepository.reactivateProductUnit(
+      unitId,
+      tx
+    );
+  });
+};

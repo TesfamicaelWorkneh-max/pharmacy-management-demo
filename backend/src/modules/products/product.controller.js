@@ -140,3 +140,22 @@ export const deactivateProductUnit = async (req, res, next) => {
     next(error);
   }
 };
+// Reactivate a previously deactivated product unit.
+export const reactivateProductUnit = async (req, res, next) => {
+  try {
+    const unit = await productService.reactivateProductUnit(
+      req.params.id,
+      req.params.unitId
+    );
+
+    return res.status(200).json({
+      status: "success",
+      message: "Product unit reactivated successfully.",
+      data: {
+        unit,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};

@@ -288,7 +288,18 @@ export const deactivateProductUnit = async (
     },
   });
 };
-
+// Reactivate a previously deactivated product unit.
+export const reactivateProductUnit = async (
+  unitId,
+  db = prisma
+) => {
+  return db.productUnit.update({
+    where: { id: unitId },
+    data: {
+      isActive: true,
+    },
+  });
+};
 export const hasProductBatches = async (
   productId,
   db = prisma
