@@ -2,7 +2,7 @@
 import { Router } from "express";
 
 import * as stockReceiptController from "./stock-receipt.controller.js";
-
+import * as openingBalanceController from "./opening-balance.controller.js";
 import {
   validateCreateStockReceipt,
   validateUpdateStockReceipt,
@@ -11,12 +11,14 @@ import {
 
 import authenticate from "../../middlewares/authenticate.middleware.js";
 import authorize from "../../middlewares/authorize.middleware.js";
-
 const router = Router();
-
 // All stock receipt routes require authentication.
 router.use(authenticate);
-
+router.post(
+  "/opening-balances/initialize",
+  authorize("MANAGER"),
+  openingBalanceController.initializeOpeningBalances
+);
 // Create a draft stock receipt - Manager only.
 router.post(
   "/",

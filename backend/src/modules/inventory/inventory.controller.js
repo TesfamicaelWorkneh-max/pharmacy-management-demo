@@ -1,16 +1,45 @@
 
 import * as inventoryService from "./inventory.service.js";
 
+// Financial fields visible only to MANAGER.
+const FINANCIAL_FIELDS = new Set([
+  "purchasePrice",
+  "physicalInventoryValue",
+  "sellableInventoryValue",
+]);
+
+// Remove management-level financial fields from API responses.
+const filterFinancialFields = (data, role) => {
+  if (role === "MANAGER") {
+    return data;
+  }
+
+  return JSON.parse(
+    JSON.stringify(data, (key, value) => {
+      if (FINANCIAL_FIELDS.has(key)) {
+        return undefined;
+      }
+
+      return value;
+    })
+  );
+};
+
 // Retrieve inventory for all products.
 export const getAllInventory = async (req, res, next) => {
   try {
     const products = await inventoryService.getAllInventory();
 
+    const filteredProducts = filterFinancialFields(
+      products,
+      req.user.role
+    );
+
     return res.status(200).json({
       status: "success",
-      results: products.length,
+      results: filteredProducts.length,
       data: {
-        products,
+        products: filteredProducts,
       },
     });
   } catch (error) {
@@ -23,10 +52,15 @@ export const getInventorySummary = async (req, res, next) => {
   try {
     const summary = await inventoryService.getInventorySummary();
 
+    const filteredSummary = filterFinancialFields(
+      summary,
+      req.user.role
+    );
+
     return res.status(200).json({
       status: "success",
       data: {
-        summary,
+        summary: filteredSummary,
       },
     });
   } catch (error) {
@@ -48,10 +82,15 @@ export const getInventoryByProductId = async (req, res, next) => {
       });
     }
 
+    const filteredProduct = filterFinancialFields(
+      product,
+      req.user.role
+    );
+
     return res.status(200).json({
       status: "success",
       data: {
-        product,
+        product: filteredProduct,
       },
     });
   } catch (error) {
@@ -78,11 +117,16 @@ export const getInventoryBatchesByProductId = async (
       });
     }
 
+    const filteredBatches = filterFinancialFields(
+      batches,
+      req.user.role
+    );
+
     return res.status(200).json({
       status: "success",
-      results: batches.length,
+      results: filteredBatches.length,
       data: {
-        batches,
+        batches: filteredBatches,
       },
     });
   } catch (error) {

@@ -29,6 +29,30 @@ enum ReceiptStatus {
   POSTED
 }
 
+enum StockAdjustmentStatus {
+  DRAFT
+  POSTED
+}
+
+enum StockMovementType {
+  STOCK_RECEIVED
+  OPENING_BALANCE
+  SALE
+  SALE_RETURN
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  WRITE_OFF
+}
+
+enum StockMovementReferenceType {
+  STOCK_RECEIPT_ITEM
+  OPENING_BALANCE
+  SALE_ITEM
+  SALE_RETURN_ITEM
+  STOCK_ADJUSTMENT
+  STOCK_WRITE_OFF
+}
+
 // --------------------------------------------------
 // USERS & AUTHENTICATION
 // --------------------------------------------------
@@ -44,6 +68,11 @@ model User {
 
   createdStockReceipts StockReceipt[] @relation("ReceiptCreatedBy")
   postedStockReceipts  StockReceipt[] @relation("ReceiptPostedBy")
+
+  createdStockMovements StockMovement[] @relation("StockMovementCreatedBy")
+
+  createdStockAdjustments StockAdjustment[] @relation("AdjustmentCreatedBy")
+  postedStockAdjustments  StockAdjustment[] @relation("AdjustmentPostedBy")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -144,6 +173,10 @@ model Product {
 
   units   ProductUnit[]
   batches ProductBatch[]
+
+  stockMovements StockMovement[]
+
+  stockAdjustmentItems StockAdjustmentItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -344,6 +377,10 @@ model ProductBatch {
 
   unitPrices BatchUnitPrice[]
 
+  stockMovements StockMovement[]
+
+  stockAdjustmentItems StockAdjustmentItem[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -378,4 +415,121 @@ model BatchUnitPrice {
   @@unique([productBatchId, productUnitId])
   @@index([productUnitId])
   @@index([productId])
+}
+
+// --------------------------------------------------
+// STOCK ADJUSTMENTS
+// --------------------------------------------------
+
+// --------------------------------------------------
+// STOCK ADJUSTMENTS
+// --------------------------------------------------
+
+model StockAdjustment {
+  id String @id @default(uuid())
+
+  adjustmentNumber String @unique
+
+  status StockAdjustmentStatus @default(DRAFT)
+
+  reason String
+  notes  String?
+
+  createdById String
+
+  createdBy User @relation("AdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  postedById String?
+
+  postedBy User? @relation("AdjustmentPostedBy", fields: [postedById], references: [id], onDelete: Restrict)
+
+  postedAt DateTime?
+
+  items StockAdjustmentItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([createdById])
+  @@index([postedById])
+}
+
+model StockAdjustmentItem {
+  id String @id @default(uuid())
+
+  adjustmentId   String
+  productId      String
+  productBatchId String
+
+  countedQuantity Decimal @db.Decimal(14, 3)
+
+  quantityBefore Decimal? @db.Decimal(14, 3)
+  quantityDelta  Decimal? @db.Decimal(14, 3)
+
+  notes String?
+
+  adjustment StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Restrict)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  productBatch ProductBatch @relation(fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([adjustmentId, productBatchId])
+  @@index([productId])
+  @@index([productBatchId])
+  @@index([adjustmentId])
+}
+
+model StockMovement {
+  id String @id @default(uuid())
+
+  productId      String
+  productBatchId String
+
+  movementType StockMovementType
+
+  // Signed quantity in the product's base unit.
+  // Positive = stock added.
+  // Negative = stock removed.
+  quantityDelta Decimal @db.Decimal(14, 3)
+
+  // Quantity snapshots at the time of movement.
+  quantityBefore Decimal @db.Decimal(14, 3)
+  quantityAfter  Decimal @db.Decimal(14, 3)
+
+  // Historical purchase cost per base unit.
+  // Useful for future cost-of-goods-sold reporting.
+  unitCostSnapshot Decimal? @db.Decimal(16, 6)
+
+  // Identifies the business record that caused this movement.
+  referenceType StockMovementReferenceType?
+  referenceId   String?
+
+  // Optional explanation, especially for adjustments and write-offs.
+  reason String?
+  notes  String?
+
+  // Employee responsible for the movement.
+  createdById String
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  productBatch ProductBatch @relation(fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
+
+  createdBy User @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  // Business event time and actual ledger-record creation time.
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@index([productBatchId, createdAt])
+  @@index([movementType, createdAt])
+  @@index([referenceType, referenceId])
+  @@index([createdById])
 }

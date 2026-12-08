@@ -14,6 +14,7 @@ import subcategoryRoutes from "./modules/subcategories/subcategory.routes.js";
 import brandRoutes from "./modules/brands/brand.routes.js";
 import productRoutes from "./modules/products/product.routes.js";
 import stockRoutes from "./modules/stock/stock-receipt.routes.js";
+import stockAdjustmentRoutes from "./modules/stock/stock-adjustment.routes.js";
 import inventoryRoutes from "./modules/inventory/inventory.routes.js";
 dotenv.config();
 export const app = express();
@@ -33,6 +34,8 @@ app.use("/api/subcategories", subcategoryRoutes);
 app.use("/api/brands", brandRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/stock/receipts", stockRoutes);
+app.use("/api/stock/receipts", stockRoutes);
+app.use("/api/stock/adjustments", stockAdjustmentRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.get(
   "/api/test/manager",

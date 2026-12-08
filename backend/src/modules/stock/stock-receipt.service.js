@@ -41,7 +41,6 @@ const runTransactionWithRetry = async (callback) => {
 // DATE HELPERS
 // --------------------------------------------------
 
-// Get the current calendar date in Addis Ababa.
 const getAddisDateString = (date = new Date()) => {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Addis_Ababa",
@@ -57,7 +56,6 @@ const getAddisDateString = (date = new Date()) => {
   return `${values.year}-${values.month}-${values.day}`;
 };
 
-// A database DATE value is represented as a UTC date.
 const getDateOnlyString = (date) => {
   if (!date) return null;
 
@@ -107,9 +105,10 @@ const generateReceiptNumber = () => {
 // PRODUCT LOCKING
 // --------------------------------------------------
 
-// Lock products in a consistent order to reduce deadlocks.
 const lockReceiptProducts = async (items, tx) => {
-  const productIds = [...new Set(items.map((item) => item.productId))].sort();
+  const productIds = [
+    ...new Set(items.map((item) => item.productId)),
+  ].sort();
 
   for (const productId of productIds) {
     await stockReceiptRepository.lockProduct(productId, tx);
@@ -197,7 +196,9 @@ const validateReceiptItem = async (
   const sellingUnits = [];
 
   for (const unitId of requestedUnitIds) {
-    const unit = units.find((candidate) => candidate.id === unitId);
+    const unit = units.find(
+      (candidate) => candidate.id === unitId
+    );
 
     if (!unit) {
       throw new AppError(
@@ -223,7 +224,6 @@ const validateReceiptItem = async (
     sellingUnits.push(unit);
   }
 
-  // Every receipt item must contain exactly one base-unit price.
   const baseUnitPriceCount = sellingUnits.filter(
     (unit) => unit.isBaseUnit
   ).length;
@@ -241,7 +241,6 @@ const validateReceiptItem = async (
     ? item.purchaseUnitConversion
     : String(purchaseUnit.conversionToBaseUnit);
 
-  // Validate the conversion factor without floating-point arithmetic.
   const conversionValue = toScaledInteger(conversion, 6);
 
   if (conversionValue <= 0n) {
@@ -259,7 +258,6 @@ const validateReceiptItem = async (
   };
 };
 
-// Validate all items and attach their conversion snapshots.
 const prepareReceiptItems = async (items, db, receivedAt) => {
   const preparedItems = [];
 
@@ -276,7 +274,8 @@ const prepareReceiptItems = async (items, db, receivedAt) => {
       purchaseUnitId: item.purchaseUnitId,
       receivedQuantity: item.receivedQuantity,
       purchaseUnitConversion: preparedItem.purchaseUnitConversion,
-      purchasePricePerPurchaseUnit: item.purchasePricePerPurchaseUnit,
+      purchasePricePerPurchaseUnit:
+        item.purchasePricePerPurchaseUnit,
       expiryDate: item.expiryDate,
       notes: item.notes,
       unitPrices: item.unitPrices,
@@ -335,7 +334,6 @@ export const createStockReceipt = async (receiptData, createdById) => {
     );
   });
 
-  // Load the complete receipt after the transaction commits.
   return stockReceiptRepository.findStockReceiptById(
     createdReceipt.id
   );
@@ -347,10 +345,8 @@ export const createStockReceipt = async (receiptData, createdById) => {
 
 export const updateStockReceipt = async (receiptId, receiptData) => {
   return runTransactionWithRetry(async (tx) => {
-    // Lock the receipt before checking or changing its status.
     await stockReceiptRepository.lockStockReceipt(receiptId, tx);
 
-    // Retrieve only the fields needed for the update.
     const existingReceipt =
       await stockReceiptRepository.findStockReceiptForUpdate(
         receiptId,
@@ -368,7 +364,6 @@ export const updateStockReceipt = async (receiptId, receiptData) => {
       );
     }
 
-    // Revalidate existing item expiries if only the receiving date changes.
     if (
       receiptData.receivedAt !== undefined &&
       receiptData.items === undefined
@@ -421,10 +416,9 @@ export const updateStockReceipt = async (receiptId, receiptData) => {
 
 export const postStockReceipt = async (receiptId, postedById) => {
   await runTransactionWithRetry(async (tx) => {
-    // Lock the receipt so two requests cannot post it concurrently.
+    // Lock receipt to prevent concurrent posting.
     await stockReceiptRepository.lockStockReceipt(receiptId, tx);
 
-    // Retrieve only the receipt fields needed for posting.
     const receipt =
       await stockReceiptRepository.findStockReceiptForUpdate(
         receiptId,
@@ -442,7 +436,6 @@ export const postStockReceipt = async (receiptId, postedById) => {
       );
     }
 
-    // Retrieve receipt items without loading nested relations.
     const receiptItems =
       await stockReceiptRepository.findStockReceiptItemsForPosting(
         receiptId,
@@ -456,14 +449,12 @@ export const postStockReceipt = async (receiptId, postedById) => {
       );
     }
 
-    // Retrieve selling prices separately.
     const unitPrices =
       await stockReceiptRepository.findStockReceiptItemUnitPrices(
         receiptItems.map((item) => item.id),
         tx
       );
 
-    // Attach each selling price to its corresponding receipt item.
     const unitPricesByItemId = new Map();
 
     for (const unitPrice of unitPrices) {
@@ -488,8 +479,7 @@ export const postStockReceipt = async (receiptId, postedById) => {
 
     await lockReceiptProducts(itemsWithPrices, tx);
 
-    // Validate current product/unit status, while retaining
-    // the historical conversion captured when the draft was made.
+    // Revalidate the product and unit configuration.
     const validatedItems = [];
 
     for (const item of itemsWithPrices) {
@@ -520,10 +510,14 @@ export const postStockReceipt = async (receiptId, postedById) => {
       });
     }
 
-    // Create one inventory batch for each receipt item.
+    // --------------------------------------------------
+    // CREATE BATCHES AND LEDGER ENTRIES
+    // --------------------------------------------------
+
     for (const { receiptItem, validatedItem } of validatedItems) {
       validateExpiryBeforePosting(receiptItem.expiryDate);
 
+      // Convert received purchase quantity into base units.
       const baseQuantity = multiplyDecimals(
         receiptItem.receivedQuantity,
         3,
@@ -557,8 +551,7 @@ export const postStockReceipt = async (receiptId, postedById) => {
         );
       }
 
-      // Convert purchase price per purchase unit into
-      // purchase price per base unit, preserving six decimals.
+      // Calculate historical purchase cost per base unit.
       const purchasePricePerBaseUnit = divideDecimals(
         receiptItem.purchasePricePerPurchaseUnit,
         2,
@@ -574,35 +567,63 @@ export const postStockReceipt = async (receiptId, postedById) => {
         );
       }
 
-      // Decimal(16,6) allows 10 integer digits and 6 decimal digits.
       validateDecimalIntegerDigits(
         purchasePricePerBaseUnit,
         10,
         "Purchase price"
       );
 
-      const batch = {
-        productId: receiptItem.productId,
-        stockReceiptItemId: receiptItem.id,
-        batchNumber: receiptItem.batchNumber,
-        status: "ACTIVE",
-        purchasePrice: purchasePricePerBaseUnit,
-        sellingPrice: String(baseUnitPrice.sellingPrice),
-        quantityReceived: baseQuantity,
-        remainingQuantity: baseQuantity,
-        expiryDate: receiptItem.expiryDate,
-        receivedAt: receipt.receivedAt,
-        unitPrices: receiptItem.unitPrices.map((unitPrice) => ({
-          productUnitId: unitPrice.productUnitId,
-          sellingPrice: String(unitPrice.sellingPrice),
-        })),
-      };
+      // Create the inventory batch and its unit selling prices.
+      const batch = await stockReceiptRepository.createProductBatch(
+        {
+          productId: receiptItem.productId,
+          stockReceiptItemId: receiptItem.id,
+          batchNumber: receiptItem.batchNumber,
+          status: "ACTIVE",
+          purchasePrice: purchasePricePerBaseUnit,
+          sellingPrice: String(baseUnitPrice.sellingPrice),
+          quantityReceived: baseQuantity,
+          remainingQuantity: baseQuantity,
+          expiryDate: receiptItem.expiryDate,
+          receivedAt: receipt.receivedAt,
+          unitPrices: receiptItem.unitPrices.map((unitPrice) => ({
+            productUnitId: unitPrice.productUnitId,
+            sellingPrice: String(unitPrice.sellingPrice),
+          })),
+        },
+        tx
+      );
 
-      await stockReceiptRepository.createProductBatch(batch, tx);
+      // Create the matching immutable stock movement.
+      // This is in the SAME transaction as batch creation.
+      await stockReceiptRepository.createStockMovement(
+        {
+          productId: receiptItem.productId,
+          productBatchId: batch.id,
+
+          movementType: "STOCK_RECEIVED",
+
+          quantityDelta: baseQuantity,
+          quantityBefore: "0.000",
+          quantityAfter: baseQuantity,
+
+          unitCostSnapshot: purchasePricePerBaseUnit,
+
+          referenceType: "STOCK_RECEIPT_ITEM",
+          referenceId: receiptItem.id,
+
+          reason: "Stock received through a posted stock receipt.",
+          notes: receiptItem.notes,
+
+          createdById: postedById,
+          occurredAt: receipt.receivedAt,
+        },
+        tx
+      );
     }
 
-    // Mark the receipt as posted only after every batch
-    // has been created successfully in this transaction.
+    // Mark receipt posted only after every batch and
+    // every corresponding ledger entry succeeds.
     await stockReceiptRepository.markStockReceiptAsPosted(
       receiptId,
       postedById,
@@ -611,6 +632,6 @@ export const postStockReceipt = async (receiptId, postedById) => {
     );
   });
 
-  // Fetch the complete receipt only after the transaction commits.
+  // Return the complete receipt after the transaction commits.
   return stockReceiptRepository.findStockReceiptById(receiptId);
 };

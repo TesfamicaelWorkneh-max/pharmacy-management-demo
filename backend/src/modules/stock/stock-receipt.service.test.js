@@ -31,8 +31,7 @@ const generateReceiptNumber = () => {
 };
 
 // Remove all records created by a test receipt.
-// Child records must be deleted before their parents
-// because the database uses onDelete: Restrict.
+// Child records must be deleted before their parents.
 const cleanupReceipt = async (receiptId) => {
   if (!receiptId) return;
 
@@ -62,6 +61,17 @@ const cleanupReceipt = async (receiptId) => {
     const batchIds = batches.map((batch) => batch.id);
 
     if (batchIds.length > 0) {
+      // Stock movements reference ProductBatch.
+      // Delete movements before deleting their batches.
+      await prisma.stockMovement.deleteMany({
+        where: {
+          productBatchId: {
+            in: batchIds,
+          },
+        },
+      });
+
+      // Batch unit prices also reference ProductBatch.
       await prisma.batchUnitPrice.deleteMany({
         where: {
           productBatchId: {
@@ -104,7 +114,6 @@ const cleanupReceipt = async (receiptId) => {
 };
 
 // Create a standard receipt using the actual service.
-// This exercises product/unit validation and conversion snapshots.
 const createTestReceipt = async ({
   receiptNumber = generateReceiptNumber(),
   receivedAt = new Date(),
@@ -157,7 +166,6 @@ test(
     });
 
     try {
-      // 1. Create a draft through the service.
       const createdReceipt = await createTestReceipt();
 
       receiptId = createdReceipt.id;
@@ -168,13 +176,11 @@ test(
 
       const receiptItem = createdReceipt.items[0];
 
-      // Verify the conversion snapshot.
       assert.equal(
         Number(receiptItem.purchaseUnitConversion),
         100
       );
 
-      // 2. Confirm draft creation did not increase inventory.
       const batchCountAfterDraft =
         await prisma.productBatch.count({
           where: {
@@ -187,14 +193,12 @@ test(
         initialBatchCount
       );
 
-      // 3. Post the receipt through the actual service.
       const postedReceipt =
         await stockReceiptService.postStockReceipt(
           receiptId,
           MANAGER_ID
         );
 
-      // 4. Verify receipt status and posting information.
       assert.equal(postedReceipt.status, "POSTED");
       assert.equal(postedReceipt.postedById, MANAGER_ID);
       assert.ok(postedReceipt.postedAt instanceof Date);
@@ -205,7 +209,6 @@ test(
 
       assert.ok(postedItem.productBatch);
 
-      // 5. Find the actual inventory batch.
       const batch = await prisma.productBatch.findUnique({
         where: {
           stockReceiptItemId: postedItem.id,
@@ -217,17 +220,12 @@ test(
 
       assert.ok(batch);
 
-      // 2 boxes × 100 tablets = 200 tablets.
       assert.equal(Number(batch.quantityReceived), 200);
       assert.equal(Number(batch.remainingQuantity), 200);
 
-      // 100 ETB per box ÷ 100 tablets = 1 ETB per tablet.
       assert.equal(Number(batch.purchasePrice), 1);
-
-      // Base-unit selling price.
       assert.equal(Number(batch.sellingPrice), 2.5);
 
-      // Other batch information.
       assert.equal(batch.productId, PRODUCT_ID);
       assert.equal(
         batch.stockReceiptItemId,
@@ -236,7 +234,6 @@ test(
       assert.equal(batch.batchNumber, "SERVICE-TEST-BATCH");
       assert.equal(batch.status, "ACTIVE");
 
-      // 6. Verify the batch selling-price relationship.
       assert.equal(batch.unitPrices.length, 1);
 
       assert.equal(
@@ -249,7 +246,39 @@ test(
         2.5
       );
 
-      // 7. Confirm inventory now contains one additional batch.
+      // Verify the stock movement was created.
+      const movements = await prisma.stockMovement.findMany({
+        where: {
+          productBatchId: batch.id,
+        },
+      });
+
+      assert.equal(movements.length, 1);
+
+      const movement = movements[0];
+
+      assert.equal(movement.productId, PRODUCT_ID);
+      assert.equal(movement.productBatchId, batch.id);
+      assert.equal(movement.movementType, "STOCK_RECEIVED");
+
+      assert.equal(Number(movement.quantityDelta), 200);
+      assert.equal(Number(movement.quantityBefore), 0);
+      assert.equal(Number(movement.quantityAfter), 200);
+
+      assert.equal(Number(movement.unitCostSnapshot), 1);
+
+      assert.equal(
+        movement.referenceType,
+        "STOCK_RECEIPT_ITEM"
+      );
+
+      assert.equal(
+        movement.referenceId,
+        postedItem.id
+      );
+
+      assert.equal(movement.createdById, MANAGER_ID);
+
       const finalBatchCount = await prisma.productBatch.count({
         where: {
           productId: PRODUCT_ID,
@@ -261,8 +290,6 @@ test(
         initialBatchCount + 1
       );
 
-      // 8. Attempt to post the same receipt again.
-      // The service must reject duplicate posting.
       await assert.rejects(
         stockReceiptService.postStockReceipt(
           receiptId,
@@ -271,7 +298,6 @@ test(
         /already been posted/i
       );
 
-      // Verify duplicate posting did not create another batch.
       const batchCountAfterDuplicate =
         await prisma.productBatch.count({
           where: {
@@ -284,6 +310,16 @@ test(
         initialBatchCount + 1
       );
 
+      // Duplicate posting must not create another movement.
+      const movementCountAfterDuplicate =
+        await prisma.stockMovement.count({
+          where: {
+            productBatchId: batch.id,
+          },
+        });
+
+      assert.equal(movementCountAfterDuplicate, 1);
+
       console.log(
         "Stock receipt successfully posted:",
         postedReceipt.receiptNumber
@@ -292,6 +328,7 @@ test(
       console.log("Expected base quantity: 200 tablets.");
       console.log("Expected purchase price: 1.000000 ETB/tablet.");
       console.log("Expected selling price: 2.50 ETB/tablet.");
+      console.log("Stock movement successfully created.");
       console.log("Duplicate posting correctly rejected.");
     } finally {
       await cleanupReceipt(receiptId);
@@ -308,9 +345,6 @@ test(
   async () => {
     let receiptId;
 
-    // This receipt was received in 2025.
-    // Its batch expired in 2025, but the receipt itself
-    // is being posted in 2026.
     const receivedAt = new Date(
       "2025-01-01T00:00:00.000Z"
     );
@@ -326,7 +360,6 @@ test(
     });
 
     try {
-      // 1. Create a draft that was valid on its receiving date.
       const createdReceipt = await createTestReceipt({
         receivedAt,
         expiryDate,
@@ -337,8 +370,6 @@ test(
       assert.equal(createdReceipt.status, "DRAFT");
       assert.equal(createdReceipt.items.length, 1);
 
-      // 2. Attempt posting.
-      // Posting must fail because the expiry date is now past.
       await assert.rejects(
         stockReceiptService.postStockReceipt(
           receiptId,
@@ -347,7 +378,6 @@ test(
         /expired/i
       );
 
-      // 3. Verify the transaction rolled back.
       const unchangedReceipt =
         await stockReceiptService.getStockReceiptById(
           receiptId
@@ -357,7 +387,6 @@ test(
       assert.equal(unchangedReceipt.postedAt, null);
       assert.equal(unchangedReceipt.postedById, null);
 
-      // No ProductBatch should have been created.
       assert.equal(
         unchangedReceipt.items[0].productBatch,
         null
@@ -374,6 +403,18 @@ test(
         initialBatchCount
       );
 
+      // A failed posting must not leave ledger entries.
+      const movementCount = await prisma.stockMovement.count({
+        where: {
+          referenceType: "STOCK_RECEIPT_ITEM",
+          referenceId: {
+            in: unchangedReceipt.items.map((item) => item.id),
+          },
+        },
+      });
+
+      assert.equal(movementCount, 0);
+
       console.log(
         "Expired batch posting correctly rejected."
       );
@@ -386,11 +427,15 @@ test(
     }
   }
 );
+
+// --------------------------------------------------
+// POSTED RECEIPT IMMUTABILITY
+// --------------------------------------------------
+
 test("prevents modification of a posted stock receipt", async () => {
   const receipt = await createTestReceipt();
 
   try {
-    // First, post the receipt successfully.
     const postedReceipt =
       await stockReceiptService.postStockReceipt(
         receipt.id,
@@ -399,7 +444,6 @@ test("prevents modification of a posted stock receipt", async () => {
 
     assert.equal(postedReceipt.status, "POSTED");
 
-    // Attempt to modify the posted receipt.
     await assert.rejects(
       stockReceiptService.updateStockReceipt(
         receipt.id,
@@ -410,7 +454,6 @@ test("prevents modification of a posted stock receipt", async () => {
       /Posted stock receipts cannot be modified/i
     );
 
-    // Confirm the original database record was not changed.
     const savedReceipt = await prisma.stockReceipt.findUnique({
       where: {
         id: receipt.id,
@@ -426,6 +469,7 @@ test("prevents modification of a posted stock receipt", async () => {
     console.log(
       "Posted receipt modification correctly rejected."
     );
+
     console.log(
       "Original supplier information remains unchanged."
     );
@@ -434,105 +478,124 @@ test("prevents modification of a posted stock receipt", async () => {
   }
 });
 
+// --------------------------------------------------
+// CONCURRENT POSTING
+// --------------------------------------------------
 
-test("prevents duplicate inventory when the same receipt is posted concurrently", async () => {
-  const receipt = await createTestReceipt();
+test(
+  "prevents duplicate inventory when the same receipt is posted concurrently",
+  async () => {
+    const receipt = await createTestReceipt();
 
-  try {
-    // Get the receipt items so we can verify the exact inventory batches.
-    const receiptItems = await prisma.stockReceiptItem.findMany({
-      where: {
-        receiptId: receipt.id,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    assert.ok(receiptItems.length > 0);
-
-    // Simulate two requests arriving at almost the same time.
-    const results = await Promise.allSettled([
-      stockReceiptService.postStockReceipt(
-        receipt.id,
-        MANAGER_ID
-      ),
-      stockReceiptService.postStockReceipt(
-        receipt.id,
-        MANAGER_ID
-      ),
-    ]);
-
-    const successfulRequests = results.filter(
-      (result) => result.status === "fulfilled"
-    );
-
-    const failedRequests = results.filter(
-      (result) => result.status === "rejected"
-    );
-
-    // Exactly one request must succeed.
-    assert.equal(successfulRequests.length, 1);
-    assert.equal(failedRequests.length, 1);
-
-    // The failed request must be rejected because the receipt
-    // has already been posted.
-    assert.match(
-      failedRequests[0].reason.message,
-      /already been posted/i
-    );
-
-    // Check the actual inventory records.
-    const batches = await prisma.productBatch.findMany({
-      where: {
-        stockReceiptItemId: {
-          in: receiptItems.map((item) => item.id),
+    try {
+      const receiptItems = await prisma.stockReceiptItem.findMany({
+        where: {
+          receiptId: receipt.id,
         },
-      },
-    });
+        select: {
+          id: true,
+        },
+      });
 
-    // Exactly one batch must exist for this receipt item.
-    assert.equal(batches.length, 1);
+      assert.ok(receiptItems.length > 0);
 
-    // Confirm the receipt was posted.
-    const savedReceipt = await prisma.stockReceipt.findUnique({
-      where: {
-        id: receipt.id,
-      },
-    });
+      const results = await Promise.allSettled([
+        stockReceiptService.postStockReceipt(
+          receipt.id,
+          MANAGER_ID
+        ),
+        stockReceiptService.postStockReceipt(
+          receipt.id,
+          MANAGER_ID
+        ),
+      ]);
 
-    assert.equal(savedReceipt.status, "POSTED");
+      const successfulRequests = results.filter(
+        (result) => result.status === "fulfilled"
+      );
 
-    console.log(
-      "Concurrent posting correctly allowed only one request."
-    );
-    console.log(
-      "Exactly one inventory batch was created."
-    );
-  } finally {
-    await cleanupReceipt(receipt.id);
+      const failedRequests = results.filter(
+        (result) => result.status === "rejected"
+      );
+
+      assert.equal(successfulRequests.length, 1);
+      assert.equal(failedRequests.length, 1);
+
+      assert.match(
+        failedRequests[0].reason.message,
+        /already been posted/i
+      );
+
+      const batches = await prisma.productBatch.findMany({
+        where: {
+          stockReceiptItemId: {
+            in: receiptItems.map((item) => item.id),
+          },
+        },
+      });
+
+      assert.equal(batches.length, 1);
+
+      const savedReceipt = await prisma.stockReceipt.findUnique({
+        where: {
+          id: receipt.id,
+        },
+      });
+
+      assert.equal(savedReceipt.status, "POSTED");
+
+      // Exactly one ledger movement must exist for the batch.
+      const movements = await prisma.stockMovement.findMany({
+        where: {
+          productBatchId: batches[0].id,
+        },
+      });
+
+      assert.equal(movements.length, 1);
+      assert.equal(
+        movements[0].movementType,
+        "STOCK_RECEIVED"
+      );
+
+      console.log(
+        "Concurrent posting correctly allowed only one request."
+      );
+
+      console.log(
+        "Exactly one inventory batch was created."
+      );
+
+      console.log(
+        "Exactly one stock movement was created."
+      );
+    } finally {
+      await cleanupReceipt(receipt.id);
+    }
   }
-});
+);
+
+// --------------------------------------------------
+// MULTI-ITEM TRANSACTION ROLLBACK
+// --------------------------------------------------
 
 test(
   "rolls back all inventory batches when one item in a multi-item receipt fails",
   async () => {
     let receiptId;
 
-    const receivedAt = new Date("2025-01-01T00:00:00.000Z");
+    const receivedAt = new Date(
+      "2025-01-01T00:00:00.000Z"
+    );
 
-    // Item 1 is still valid today.
     const validExpiryDate = new Date(
       "2027-12-31T00:00:00.000Z"
     );
 
-    // Item 2 was valid when received but is expired today.
     const expiredExpiryDate = new Date(
       "2025-12-31T00:00:00.000Z"
     );
 
     try {
-      // Create one receipt containing two separate inventory lots.
       const createdReceipt =
         await stockReceiptService.createStockReceipt(
           {
@@ -589,7 +652,6 @@ test(
         (item) => item.id
       );
 
-      // Confirm neither item has created inventory yet.
       const batchesBeforePosting =
         await prisma.productBatch.findMany({
           where: {
@@ -601,8 +663,6 @@ test(
 
       assert.equal(batchesBeforePosting.length, 0);
 
-      // Attempt posting. The first batch can be created inside
-      // the transaction, but the second item must cause failure.
       await assert.rejects(
         stockReceiptService.postStockReceipt(
           receiptId,
@@ -611,18 +671,15 @@ test(
         /expired/i
       );
 
-      // Read the receipt again from the database.
       const savedReceipt =
         await stockReceiptService.getStockReceiptById(
           receiptId
         );
 
-      // The complete receipt must remain unposted.
       assert.equal(savedReceipt.status, "DRAFT");
       assert.equal(savedReceipt.postedAt, null);
       assert.equal(savedReceipt.postedById, null);
 
-      // Neither inventory batch may survive the rollback.
       const batchesAfterPosting =
         await prisma.productBatch.findMany({
           where: {
@@ -634,7 +691,19 @@ test(
 
       assert.equal(batchesAfterPosting.length, 0);
 
-      // Verify both original receipt items remain intact.
+      // No movement from the rolled-back transaction may survive.
+      const movementsAfterPosting =
+        await prisma.stockMovement.findMany({
+          where: {
+            referenceType: "STOCK_RECEIPT_ITEM",
+            referenceId: {
+              in: receiptItemIds,
+            },
+          },
+        });
+
+      assert.equal(movementsAfterPosting.length, 0);
+
       assert.equal(savedReceipt.items.length, 2);
 
       assert.equal(
@@ -657,6 +726,10 @@ test(
 
       console.log(
         "No inventory batches survived the failed transaction."
+      );
+
+      console.log(
+        "No stock movements survived the failed transaction."
       );
 
       console.log(

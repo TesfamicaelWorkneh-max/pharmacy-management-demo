@@ -20,6 +20,45 @@ const BASE_UNIT_ID =
 const PURCHASE_UNIT_ID =
   "c69673cb-c389-41b2-802c-c5736f9c3e5b";
 
+// --------------------------------------------------
+// TEST TRANSACTION RETRY
+// --------------------------------------------------
+
+const isSerializationConflict = (error) => {
+  return (
+    error.code === "P2034" ||
+    error.code === "40001" ||
+    error.meta?.code === "40001" ||
+    error.meta?.driverAdapterError?.name ===
+      "TransactionWriteConflict" ||
+    /could not serialize access due to concurrent update/i.test(
+      error.message || ""
+    )
+  );
+};
+
+const runTestTransactionWithRetry = async (callback) => {
+  const maxAttempts = 3;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await stockReceiptRepository.runTransaction(callback);
+    } catch (error) {
+      if (!isSerializationConflict(error) || attempt === maxAttempts) {
+        throw error;
+      }
+
+      await new Promise((resolve) =>
+        setTimeout(resolve, 50 * attempt)
+      );
+    }
+  }
+};
+
+// --------------------------------------------------
+// CREATE DRAFT RECEIPT
+// --------------------------------------------------
+
 test("creates a draft receipt without creating inventory batches", async () => {
   let receiptId;
 
@@ -33,7 +72,6 @@ test("creates a draft receipt without creating inventory batches", async () => {
   });
 
   try {
-    // Create a draft receipt through the repository.
     const createdReceipt =
       await stockReceiptRepository.runTransaction(async (tx) => {
         return stockReceiptRepository.createStockReceipt(
@@ -70,19 +108,16 @@ test("creates a draft receipt without creating inventory batches", async () => {
 
     receiptId = createdReceipt.id;
 
-    // Verify the receipt record returned by the transaction.
     assert.ok(receiptId);
     assert.equal(createdReceipt.receiptNumber, receiptNumber);
     assert.equal(createdReceipt.status, "DRAFT");
 
-    // Fetch relations after the transaction has committed.
     const fullReceipt =
       await stockReceiptRepository.findStockReceiptById(receiptId);
 
     assert.ok(fullReceipt);
     assert.equal(fullReceipt.items.length, 1);
 
-    // Verify the saved item.
     const item = fullReceipt.items[0];
 
     assert.equal(item.productId, PRODUCT_ID);
@@ -90,15 +125,12 @@ test("creates a draft receipt without creating inventory batches", async () => {
     assert.equal(Number(item.receivedQuantity), 2);
     assert.equal(Number(item.purchaseUnitConversion), 100);
 
-    // Verify the selling price and its unit relationship.
     assert.equal(item.unitPrices.length, 1);
     assert.equal(item.unitPrices[0].productUnitId, BASE_UNIT_ID);
     assert.equal(Number(item.unitPrices[0].sellingPrice), 2.5);
 
-    // Verify that the draft has no inventory batch.
     assert.equal(item.productBatch, null);
 
-    // A draft receipt must not create inventory batches.
     const finalBatchCount = await prisma.productBatch.count({
       where: {
         productId: PRODUCT_ID,
@@ -110,7 +142,6 @@ test("creates a draft receipt without creating inventory batches", async () => {
     console.log("Draft receipt created and verified:", receiptNumber);
     console.log("Expected inventory quantity remains unchanged.");
   } finally {
-    // Remove test records without touching existing inventory.
     if (receiptId) {
       await prisma.stockReceiptItemUnitPrice.deleteMany({
         where: {
@@ -137,6 +168,10 @@ test("creates a draft receipt without creating inventory batches", async () => {
   }
 });
 
+// --------------------------------------------------
+// UPDATE DRAFT RECEIPT
+// --------------------------------------------------
+
 test("updates a draft receipt and replaces its items without changing inventory", async () => {
   let receiptId;
 
@@ -150,7 +185,6 @@ test("updates a draft receipt and replaces its items without changing inventory"
   });
 
   try {
-    // Create the original draft receipt.
     const createdReceipt =
       await stockReceiptRepository.runTransaction(async (tx) => {
         return stockReceiptRepository.createStockReceipt(
@@ -187,7 +221,6 @@ test("updates a draft receipt and replaces its items without changing inventory"
 
     receiptId = createdReceipt.id;
 
-    // Fetch the original item after the transaction commits.
     const originalReceipt =
       await stockReceiptRepository.findStockReceiptById(receiptId);
 
@@ -196,8 +229,7 @@ test("updates a draft receipt and replaces its items without changing inventory"
 
     const originalItemId = originalReceipt.items[0].id;
 
-    // Update the receipt header and replace all items.
-    await stockReceiptRepository.runTransaction(async (tx) => {
+    await runTestTransactionWithRetry(async (tx) => {
       await stockReceiptRepository.lockStockReceipt(receiptId, tx);
 
       return stockReceiptRepository.updateDraftStockReceipt(
@@ -230,13 +262,11 @@ test("updates a draft receipt and replaces its items without changing inventory"
       );
     });
 
-    // Read the updated receipt after the transaction commits.
     const updatedReceipt =
       await stockReceiptRepository.findStockReceiptById(receiptId);
 
     assert.ok(updatedReceipt);
 
-    // Verify receipt header.
     assert.equal(updatedReceipt.supplierName, "Updated Supplier");
     assert.equal(
       updatedReceipt.supplierInvoiceNumber,
@@ -244,7 +274,6 @@ test("updates a draft receipt and replaces its items without changing inventory"
     );
     assert.equal(updatedReceipt.status, "DRAFT");
 
-    // Verify the old item was replaced.
     assert.equal(updatedReceipt.items.length, 1);
 
     const updatedItem = updatedReceipt.items[0];
@@ -255,24 +284,25 @@ test("updates a draft receipt and replaces its items without changing inventory"
     assert.equal(updatedItem.purchaseUnitId, PURCHASE_UNIT_ID);
     assert.equal(Number(updatedItem.receivedQuantity), 3);
     assert.equal(Number(updatedItem.purchaseUnitConversion), 100);
+
     assert.equal(
       Number(updatedItem.purchasePricePerPurchaseUnit),
       150
     );
+
     assert.equal(updatedItem.notes, "Updated test item");
 
-    // Verify the replacement selling price.
     assert.equal(updatedItem.unitPrices.length, 1);
     assert.equal(
       updatedItem.unitPrices[0].productUnitId,
       BASE_UNIT_ID
     );
+
     assert.equal(
       Number(updatedItem.unitPrices[0].sellingPrice),
       3.25
     );
 
-    // A draft update must not create inventory batches.
     assert.equal(updatedItem.productBatch, null);
 
     const finalBatchCount = await prisma.productBatch.count({
@@ -287,7 +317,6 @@ test("updates a draft receipt and replaces its items without changing inventory"
     console.log("Old receipt item successfully replaced.");
     console.log("Inventory quantity remains unchanged.");
   } finally {
-    // Clean up test records.
     if (receiptId) {
       await prisma.stockReceiptItemUnitPrice.deleteMany({
         where: {

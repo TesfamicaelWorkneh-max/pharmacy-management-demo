@@ -73,7 +73,6 @@ export const findStockReceiptById = async (receiptId, db = prisma) => {
   });
 };
 
-// Retrieve only the receipt fields needed during draft updates and posting.
 export const findStockReceiptForUpdate = async (
   receiptId,
   db = prisma
@@ -90,8 +89,6 @@ export const findStockReceiptForUpdate = async (
   });
 };
 
-// Retrieve only item expiry dates when validating
-// a receiving-date change.
 export const findStockReceiptItemExpiryDates = async (
   receiptId,
   db = prisma
@@ -106,7 +103,6 @@ export const findStockReceiptItemExpiryDates = async (
   });
 };
 
-// Retrieve only the fields required when posting inventory.
 export const findStockReceiptItemsForPosting = async (
   receiptId,
   db = prisma
@@ -129,7 +125,6 @@ export const findStockReceiptItemsForPosting = async (
   });
 };
 
-// Retrieve selling prices separately, without nested relations.
 export const findStockReceiptItemUnitPrices = async (
   receiptItemIds,
   db = prisma
@@ -263,10 +258,7 @@ export const updateDraftStockReceipt = async (
     items,
   } = receiptData;
 
-  // Replace receipt items only when items are provided.
   if (items !== undefined) {
-    // Delete dependent unit prices first because their
-    // relationships use onDelete: Restrict.
     await db.stockReceiptItemUnitPrice.deleteMany({
       where: {
         receiptItem: {
@@ -363,7 +355,10 @@ export const findStockReceiptItemById = async (
 // PRODUCT QUERIES
 // --------------------------------------------------
 
-export const findProductStatusById = async (productId, db = prisma) => {
+export const findProductStatusById = async (
+  productId,
+  db = prisma
+) => {
   return db.product.findUnique({
     where: {
       id: productId,
@@ -395,7 +390,10 @@ export const findProductUnits = async (productId, db = prisma) => {
   });
 };
 
-export const findBaseProductUnit = async (productId, db = prisma) => {
+export const findBaseProductUnit = async (
+  productId,
+  db = prisma
+) => {
   return db.productUnit.findFirst({
     where: {
       productId,
@@ -448,8 +446,6 @@ export const createProductBatch = async (batchData, db) => {
         create: batchData.unitPrices.map((unitPrice) => ({
           sellingPrice: unitPrice.sellingPrice,
 
-          // Connect using the composite unique key.
-          // This ensures the unit belongs to the same product.
           productUnit: {
             connect: {
               id_productId: {
@@ -460,6 +456,30 @@ export const createProductBatch = async (batchData, db) => {
           },
         })),
       },
+    },
+  });
+};
+
+// --------------------------------------------------
+// STOCK MOVEMENT LEDGER
+// --------------------------------------------------
+
+export const createStockMovement = async (movementData, db) => {
+  return db.stockMovement.create({
+    data: {
+      productId: movementData.productId,
+      productBatchId: movementData.productBatchId,
+      movementType: movementData.movementType,
+      quantityDelta: movementData.quantityDelta,
+      quantityBefore: movementData.quantityBefore,
+      quantityAfter: movementData.quantityAfter,
+      unitCostSnapshot: movementData.unitCostSnapshot,
+      referenceType: movementData.referenceType,
+      referenceId: movementData.referenceId,
+      reason: movementData.reason,
+      notes: movementData.notes,
+      createdById: movementData.createdById,
+      occurredAt: movementData.occurredAt,
     },
   });
 };
