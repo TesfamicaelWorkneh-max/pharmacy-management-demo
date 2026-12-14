@@ -1,25 +1,18 @@
-
 import jwt from "jsonwebtoken";
 import * as authRepository from "../modules/auth/auth.repository.js";
 import AppError from "../utils/appError.js";
-
- const authenticate = async (req, res, next) => {
+  const authenticate = async (req, res, next) => {
   const authHeader = req.headers.authorization;
-
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     return next(new AppError("Authentication required", 401));
   }
-
   const accessToken = authHeader.split(" ")[1];
-
   let decoded;
-
   try {
     decoded = jwt.verify(accessToken, process.env.JWT_SECRET);
   } catch (error) {
     return next(new AppError("Invalid or expired access token", 401));
   }
-
   if (
     typeof decoded === "string" ||
     !decoded.userId ||
@@ -27,11 +20,9 @@ import AppError from "../utils/appError.js";
   ) {
     return next(new AppError("Invalid access token", 401));
   }
-
   const session = await authRepository.findSessionById(
     decoded.sessionId
   );
-
   if (
     !session ||
     session.userId !== decoded.userId ||

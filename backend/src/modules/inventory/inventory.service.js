@@ -1,4 +1,4 @@
-
+import AppError from "../../utils/appError.js";
 import * as inventoryRepository from "./inventory.repository.js";
 
 // --------------------------------------------------
@@ -12,24 +12,20 @@ const QUANTITY_SCALE = 3;
 const PURCHASE_PRICE_SCALE = 6;
 const MONEY_SCALE = 2;
 
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
+
 // --------------------------------------------------
 // DECIMAL HELPERS
 // --------------------------------------------------
 
 const getPowerOfTen = (scale) => 10n ** BigInt(scale);
 
-/**
- * Converts a decimal value into an exact scaled BigInt.
- *
- * Example:
- * "12.345" with scale 3 => 12345n
- */
 const toScaledInteger = (value, scale) => {
   const stringValue = value.toString();
 
-  const match = stringValue.match(
-    /^([+-]?)(\d+)(?:\.(\d*))?$/,
-  );
+  const match = stringValue.match(/^([+-]?)(\d+)(?:\.(\d*))?$/);
 
   if (!match) {
     throw new Error(`Invalid decimal value: ${stringValue}`);
@@ -38,29 +34,22 @@ const toScaledInteger = (value, scale) => {
   const [, sign, integerPart, fractionPart = ""] = match;
 
   if (fractionPart.length > scale) {
-    throw new Error(
-      `Decimal value exceeds allowed precision: ${stringValue}`,
-    );
+    throw new Error(`Decimal value exceeds allowed precision: ${stringValue}`);
   }
 
   const paddedFraction = fractionPart.padEnd(scale, "0");
 
   const result =
-    BigInt(integerPart) * getPowerOfTen(scale) +
-    BigInt(paddedFraction || "0");
+    BigInt(integerPart) * getPowerOfTen(scale) + BigInt(paddedFraction || "0");
 
   return sign === "-" ? -result : result;
 };
 
-/**
- * Converts a scaled BigInt back into a decimal string.
- */
 const fromScaledInteger = (value, scale) => {
   const negative = value < 0n;
   const absoluteValue = negative ? -value : value;
 
   const divisor = getPowerOfTen(scale);
-
   const integerPart = absoluteValue / divisor;
 
   const fractionPart = (absoluteValue % divisor)
@@ -70,57 +59,43 @@ const fromScaledInteger = (value, scale) => {
   return `${negative ? "-" : ""}${integerPart}.${fractionPart}`;
 };
 
-/**
- * Rounds a non-negative scaled monetary value to two decimals.
- *
- * The input represents quantity * purchase price:
- * quantity scale = 3
- * purchase price scale = 6
- * result scale = 9
- */
 const roundInventoryValue = (value) => {
   const roundingDivisor = getPowerOfTen(
-    QUANTITY_SCALE +
-      PURCHASE_PRICE_SCALE -
-      MONEY_SCALE,
+    QUANTITY_SCALE + PURCHASE_PRICE_SCALE - MONEY_SCALE,
   );
 
-  const rounded =
-    (value + roundingDivisor / 2n) / roundingDivisor;
+  const rounded = (value + roundingDivisor / 2n) / roundingDivisor;
 
   return fromScaledInteger(rounded, MONEY_SCALE);
 };
 
-/**
- * Calculates exact inventory value from batches.
- *
- * Does not round individual batches or products.
- */
 const calculateInventoryValue = (batches) => {
   return batches.reduce((total, batch) => {
-    const quantity = toScaledInteger(
-      batch.remainingQuantity,
-      QUANTITY_SCALE,
-    );
+    const quantity = toScaledInteger(batch.remainingQuantity, QUANTITY_SCALE);
 
-    const price = toScaledInteger(
-      batch.purchasePrice,
-      PURCHASE_PRICE_SCALE,
-    );
+    const price = toScaledInteger(batch.purchasePrice, PURCHASE_PRICE_SCALE);
 
     return total + quantity * price;
   }, 0n);
+};
+
+const sumQuantities = (quantities) => {
+  const total = quantities.reduce(
+    (sum, quantity) => sum + toScaledInteger(quantity, QUANTITY_SCALE),
+    0n,
+  );
+
+  return fromScaledInteger(total, QUANTITY_SCALE);
+};
+
+const isPositiveQuantity = (quantity) => {
+  return toScaledInteger(quantity, QUANTITY_SCALE) > 0n;
 };
 
 // --------------------------------------------------
 // DATE HELPERS
 // --------------------------------------------------
 
-/**
- * Returns the current date in the pharmacy's timezone.
- *
- * Format: YYYY-MM-DD
- */
 const getBusinessDate = () => {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: BUSINESS_TIME_ZONE,
@@ -136,15 +111,8 @@ const getBusinessDate = () => {
   return `${values.year}-${values.month}-${values.day}`;
 };
 
-/**
- * Converts a database DATE value into YYYY-MM-DD.
- *
- * Prisma returns Date objects for PostgreSQL DATE fields.
- */
 const getDateKey = (date) => {
-  if (!date) {
-    return null;
-  }
+  if (!date) return null;
 
   if (date instanceof Date) {
     return date.toISOString().slice(0, 10);
@@ -153,43 +121,106 @@ const getDateKey = (date) => {
   return date.toString().slice(0, 10);
 };
 
-/**
- * Adds calendar days without depending on the server timezone.
- */
 const addDaysToDateKey = (dateKey, days) => {
   const [year, month, day] = dateKey.split("-").map(Number);
 
-  const date = new Date(
-    Date.UTC(year, month - 1, day + days),
-  );
+  const date = new Date(Date.UTC(year, month - 1, day + days));
 
   return date.toISOString().slice(0, 10);
 };
 
-// --------------------------------------------------
-// INVENTORY CALCULATIONS
-// --------------------------------------------------
+const parseDateFilter = (value, fieldName) => {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
 
-const sumQuantities = (quantities) => {
-  const total = quantities.reduce(
-    (sum, quantity) =>
-      sum + toScaledInteger(quantity, QUANTITY_SCALE),
-    0n,
-  );
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new AppError(`${fieldName} must use YYYY-MM-DD format.`, 400);
+  }
 
-  return fromScaledInteger(total, QUANTITY_SCALE);
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== value
+  ) {
+    throw new AppError(`${fieldName} is not a valid date.`, 400);
+  }
+
+  return parsed;
 };
 
-const isPositiveQuantity = (quantity) => {
-  return toScaledInteger(quantity, QUANTITY_SCALE) > 0n;
+// Convert an Addis Ababa calendar date into its UTC timestamp.
+// Addis Ababa uses UTC+3.
+const getAddisDateBoundary = (date) => {
+  if (!date) return undefined;
+
+  return new Date(date.getTime() - 3 * 60 * 60 * 1000);
 };
+
+const buildDateWhere = (fromDate, toDate, field = "createdAt") => {
+  const from = parseDateFilter(fromDate, "fromDate");
+  const to = parseDateFilter(toDate, "toDate");
+
+  if (from && to && from > to) {
+    throw new AppError("fromDate cannot be later than toDate.", 400);
+  }
+
+  if (!from && !to) return {};
+
+  const nextDay = to ? new Date(to.getTime() + 24 * 60 * 60 * 1000) : undefined;
+
+  return {
+    [field]: {
+      ...(from ? { gte: getAddisDateBoundary(from) } : {}),
+      ...(nextDay ? { lt: getAddisDateBoundary(nextDay) } : {}),
+    },
+  };
+};
+
+// --------------------------------------------------
+// PAGINATION
+// --------------------------------------------------
+
+const getPagination = (query = {}) => {
+  const page = Number(query.page ?? DEFAULT_PAGE);
+  const limit = Number(query.limit ?? DEFAULT_LIMIT);
+
+  if (!Number.isInteger(page) || page < 1) {
+    throw new AppError("page must be a positive integer.", 400);
+  }
+
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    throw new AppError(
+      `limit must be an integer between 1 and ${MAX_LIMIT}.`,
+      400,
+    );
+  }
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+    take: limit,
+  };
+};
+
+const buildPaginationResult = (page, limit, total) => ({
+  page,
+  limit,
+  total,
+  totalPages: Math.ceil(total / limit),
+});
+
+// --------------------------------------------------
+// INVENTORY STATUS HELPERS
+// --------------------------------------------------
 
 const isExpiredBatch = (batch, today) => {
   const expiryDate = getDateKey(batch.expiryDate);
 
   return (
-    batch.status === "EXPIRED" ||
-    (expiryDate !== null && expiryDate < today)
+    batch.status === "EXPIRED" || (expiryDate !== null && expiryDate < today)
   );
 };
 
@@ -202,9 +233,23 @@ const isSellableBatch = (batch, today) => {
 };
 
 const hasActiveSellableUnit = (product) => {
-  return product.units.some(
-    (unit) => unit.isActive && unit.isSellable,
-  );
+  return product.units.some((unit) => unit.isActive && unit.isSellable);
+};
+
+const getInventoryCategory = (batch, product, today) => {
+  if (batch.status === "RECALLED") return "recalled";
+  if (batch.status === "QUARANTINED") return "quarantined";
+  if (isExpiredBatch(batch, today)) return "expired";
+
+  if (
+    product.isActive &&
+    hasActiveSellableUnit(product) &&
+    isSellableBatch(batch, today)
+  ) {
+    return "sellable";
+  }
+
+  return "otherUnavailable";
 };
 
 // --------------------------------------------------
@@ -212,14 +257,10 @@ const hasActiveSellableUnit = (product) => {
 // --------------------------------------------------
 
 export const buildProductInventory = (product, today) => {
-  const expiringSoonDate = addDaysToDateKey(
-    today,
-    EXPIRING_SOON_DAYS,
-  );
+  const expiringSoonDate = addDaysToDateKey(today, EXPIRING_SOON_DAYS);
 
   const batches = product.batches.map((batch) => {
     const expired = isExpiredBatch(batch, today);
-
     const expiryDate = getDateKey(batch.expiryDate);
 
     const sellable =
@@ -243,189 +284,112 @@ export const buildProductInventory = (product, today) => {
     };
   });
 
-  const physicalQuantities = batches.map(
-    (batch) => batch.remainingQuantity,
+  const physicalStock = sumQuantities(
+    batches.map((batch) => batch.remainingQuantity),
   );
 
-  const sellableBatches = batches.filter(
-    (batch) => batch.isSellable,
+  const sellableBatches = batches.filter((batch) => batch.isSellable);
+
+  const sellableStock = sumQuantities(
+    sellableBatches.map((batch) => batch.remainingQuantity),
   );
 
-  const sellableQuantities = sellableBatches.map(
-    (batch) => batch.remainingQuantity,
-  );
+  const physicalInteger = toScaledInteger(physicalStock, QUANTITY_SCALE);
 
-  const physicalStock = sumQuantities(physicalQuantities);
-
-  const sellableStock = sumQuantities(sellableQuantities);
-
-  const physicalInteger = toScaledInteger(
-    physicalStock,
-    QUANTITY_SCALE,
-  );
-
-  const sellableInteger = toScaledInteger(
-    sellableStock,
-    QUANTITY_SCALE,
-  );
+  const sellableInteger = toScaledInteger(sellableStock, QUANTITY_SCALE);
 
   const unavailableStock = fromScaledInteger(
     physicalInteger - sellableInteger,
     QUANTITY_SCALE,
   );
 
-  // Keep exact monetary values until final formatting.
-  const physicalInventoryValue = calculateInventoryValue(
-    batches,
-  );
+  const physicalInventoryValue = calculateInventoryValue(batches);
 
-  const sellableInventoryValue = calculateInventoryValue(
-    sellableBatches,
-  );
+  const sellableInventoryValue = calculateInventoryValue(sellableBatches);
 
-  const reorderLevel = toScaledInteger(
-    product.reorderLevel,
-    QUANTITY_SCALE,
-  );
-
-  const isLowStock =
-    product.isActive &&
-    sellableInteger <= reorderLevel;
+  const reorderLevel = toScaledInteger(product.reorderLevel, QUANTITY_SCALE);
 
   return {
     ...product,
-
     batches,
-
     inventory: {
       physicalStock,
       sellableStock,
       unavailableStock,
 
       totalBatchCount: batches.length,
-
       sellableBatchCount: sellableBatches.length,
 
       expiredBatchCount: batches.filter(
         (batch) =>
-          batch.isExpired &&
-          isPositiveQuantity(batch.remainingQuantity),
+          batch.isExpired && isPositiveQuantity(batch.remainingQuantity),
       ).length,
 
-      expiringSoonBatchCount: batches.filter(
-        (batch) => batch.isExpiringSoon,
-      ).length,
+      expiringSoonBatchCount: batches.filter((batch) => batch.isExpiringSoon)
+        .length,
 
-      isLowStock,
+      isLowStock: product.isActive && sellableInteger <= reorderLevel,
 
-      physicalInventoryValue: roundInventoryValue(
-        physicalInventoryValue,
-      ),
+      physicalInventoryValue: roundInventoryValue(physicalInventoryValue),
 
-      sellableInventoryValue: roundInventoryValue(
-        sellableInventoryValue,
-      ),
+      sellableInventoryValue: roundInventoryValue(sellableInventoryValue),
     },
   };
 };
 
 // --------------------------------------------------
-// INVENTORY SERVICE
+// EXISTING INVENTORY ENDPOINTS
 // --------------------------------------------------
 
-/**
- * Get inventory for all products.
- */
 export const getAllInventory = async () => {
-  const products =
-    await inventoryRepository.findAllInventoryProducts();
+  const products = await inventoryRepository.findAllInventoryProducts();
 
   const today = getBusinessDate();
 
-  return products.map((product) =>
-    buildProductInventory(product, today),
-  );
+  return products.map((product) => buildProductInventory(product, today));
 };
 
-/**
- * Get inventory for one product.
- *
- * Returns null when the product does not exist.
- */
 export const getInventoryByProductId = async (productId) => {
-  const product =
-    await inventoryRepository.findInventoryProductById(
-      productId,
-    );
+  const product = await inventoryRepository.findInventoryProductById(productId);
 
-  if (!product) {
-    return null;
-  }
+  if (!product) return null;
 
   return buildProductInventory(product, getBusinessDate());
 };
 
-/**
- * Get batches for one product.
- *
- * Reuses the batches already retrieved with the product query.
- *
- * Returns null when the product does not exist.
- */
-export const getInventoryBatchesByProductId = async (
-  productId,
-) => {
-  const product =
-    await inventoryRepository.findInventoryProductById(
-      productId,
-    );
+export const getInventoryBatchesByProductId = async (productId) => {
+  const product = await inventoryRepository.findInventoryProductById(productId);
 
-  if (!product) {
-    return null;
-  }
+  if (!product) return null;
 
   const today = getBusinessDate();
 
-  const productCanSell =
-    product.isActive && hasActiveSellableUnit(product);
+  const productCanSell = product.isActive && hasActiveSellableUnit(product);
 
   return product.batches.map((batch) => {
     const expired = isExpiredBatch(batch, today);
-
     const expiryDate = getDateKey(batch.expiryDate);
 
     return {
       ...batch,
-
       isExpired: expired,
 
-      isSellable:
-        productCanSell && isSellableBatch(batch, today),
+      isSellable: productCanSell && isSellableBatch(batch, today),
 
       isExpiringSoon:
         batch.status === "ACTIVE" &&
         !expired &&
         expiryDate !== null &&
         expiryDate >= today &&
-        expiryDate <=
-          addDaysToDateKey(today, EXPIRING_SOON_DAYS) &&
+        expiryDate <= addDaysToDateKey(today, EXPIRING_SOON_DAYS) &&
         isPositiveQuantity(batch.remainingQuantity),
     };
   });
 };
 
-/**
- * Get overall inventory summary.
- *
- * Quantities are deliberately not added across different
- * products because their base units may differ.
- *
- * Monetary totals are calculated from exact batch values
- * and rounded only once for the final summary.
- */
+
 export const getInventorySummary = async () => {
-  const products =
-    await inventoryRepository.findAllInventoryProducts();
+  const products = await inventoryRepository.findAllInventoryProducts();
 
   const today = getBusinessDate();
 
@@ -445,21 +409,24 @@ export const getInventorySummary = async () => {
     (batch) => batch.isSellable,
   );
 
-  const physicalInventoryValue =
-    calculateInventoryValue(allBatches);
+  const lowStockProducts = activeProducts.filter((product) => {
+    const reorderLevel = toScaledInteger(
+      product.reorderLevel,
+      QUANTITY_SCALE,
+    );
 
-  const sellableInventoryValue =
-    calculateInventoryValue(sellableBatches);
+    return (
+      reorderLevel > 0n &&
+      product.inventory.isLowStock
+    );
+  });
 
   return {
     asOfDate: today,
 
     totalProducts: inventories.length,
-
     activeProducts: activeProducts.length,
-
-    inactiveProducts:
-      inventories.length - activeProducts.length,
+    inactiveProducts: inventories.length - activeProducts.length,
 
     totalBatches: inventories.reduce(
       (total, product) =>
@@ -479,16 +446,490 @@ export const getInventorySummary = async () => {
       0,
     ),
 
-    lowStockProducts: activeProducts.filter(
-      (product) => product.inventory.isLowStock,
-    ).length,
+    lowStockProducts: lowStockProducts.length,
 
     physicalInventoryValue: roundInventoryValue(
-      physicalInventoryValue,
+      calculateInventoryValue(allBatches),
     ),
 
     sellableInventoryValue: roundInventoryValue(
-      sellableInventoryValue,
+      calculateInventoryValue(sellableBatches),
     ),
+  };
+};
+
+
+// --------------------------------------------------
+// INVENTORY VALUATION
+// --------------------------------------------------
+
+export const getInventoryValuation = async () => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const today = getBusinessDate();
+
+  const categories = {
+    sellable: [],
+    expired: [],
+    quarantined: [],
+    recalled: [],
+    otherUnavailable: [],
+  };
+
+  const productIds = Object.fromEntries(
+    Object.keys(categories).map((key) => [key, new Set()]),
+  );
+
+  let totalBatchCount = 0;
+  let stockedBatchCount = 0;
+
+  for (const product of products) {
+    for (const batch of product.batches) {
+      totalBatchCount++;
+
+      if (!isPositiveQuantity(batch.remainingQuantity)) {
+        continue;
+      }
+
+      stockedBatchCount++;
+
+      const category = getInventoryCategory(batch, product, today);
+
+      categories[category].push(batch);
+      productIds[category].add(product.id);
+    }
+  }
+
+  const summarize = (batches, ids) => ({
+    batchCount: batches.length,
+    productCount: ids.size,
+    inventoryValue: roundInventoryValue(calculateInventoryValue(batches)),
+  });
+
+  const allStockedBatches = Object.values(categories).flat();
+
+  return {
+    asOfDate: today,
+    currency: "ETB",
+    totalProducts: products.length,
+    totalBatchCount,
+    stockedBatchCount,
+
+    physicalInventoryValue: roundInventoryValue(
+      calculateInventoryValue(allStockedBatches),
+    ),
+
+    sellableInventoryValue: summarize(categories.sellable, productIds.sellable)
+      .inventoryValue,
+
+    breakdown: {
+      sellable: summarize(categories.sellable, productIds.sellable),
+      expired: summarize(categories.expired, productIds.expired),
+      quarantined: summarize(categories.quarantined, productIds.quarantined),
+      recalled: summarize(categories.recalled, productIds.recalled),
+      otherUnavailable: summarize(
+        categories.otherUnavailable,
+        productIds.otherUnavailable,
+      ),
+    },
+  };
+};
+
+export const getInventoryValuationByProduct = async () => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const today = getBusinessDate();
+
+  return products.map((product) => {
+    const inventory = buildProductInventory(product, today);
+
+    return {
+      productId: product.id,
+      productName: product.name,
+      sku: product.sku,
+      category: product.category,
+      isActive: product.isActive,
+
+      batchCount: product.batches.length,
+
+      physicalStock: inventory.inventory.physicalStock,
+      sellableStock: inventory.inventory.sellableStock,
+
+      physicalInventoryValue: inventory.inventory.physicalInventoryValue,
+
+      sellableInventoryValue: inventory.inventory.sellableInventoryValue,
+    };
+  });
+};
+
+export const getInventoryValuationByCategory = async () => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const groups = new Map();
+
+  for (const product of products) {
+    const categoryId = product.category?.id ?? "UNCATEGORIZED";
+    const categoryName = product.category?.name ?? "Uncategorized";
+
+    if (!groups.has(categoryId)) {
+      groups.set(categoryId, {
+        categoryId: categoryId === "UNCATEGORIZED" ? null : categoryId,
+        categoryName,
+        productIds: new Set(),
+        batches: [],
+      });
+    }
+
+    const group = groups.get(categoryId);
+
+    group.productIds.add(product.id);
+
+    for (const batch of product.batches) {
+      if (isPositiveQuantity(batch.remainingQuantity)) {
+        group.batches.push(batch);
+      }
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      categoryId: group.categoryId,
+      categoryName: group.categoryName,
+      productCount: group.productIds.size,
+      batchCount: group.batches.length,
+      inventoryValue: roundInventoryValue(
+        calculateInventoryValue(group.batches),
+      ),
+    }))
+    .sort((a, b) => a.categoryName.localeCompare(b.categoryName));
+};
+
+export const getInventoryValuationByBatch = async () => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const today = getBusinessDate();
+  const result = [];
+
+  for (const product of products) {
+    for (const batch of product.batches) {
+      const category = getInventoryCategory(batch, product, today);
+
+      const value = calculateInventoryValue([batch]);
+
+      result.push({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+
+        batchId: batch.id,
+        batchNumber: batch.batchNumber,
+        status: batch.status,
+        expiryDate: getDateKey(batch.expiryDate),
+
+        remainingQuantity: batch.remainingQuantity,
+        purchasePrice: batch.purchasePrice,
+
+        inventoryCategory: category,
+
+        inventoryValue: roundInventoryValue(value),
+      });
+    }
+  }
+
+  return result;
+};
+
+// --------------------------------------------------
+// LOW STOCK REPORT
+// --------------------------------------------------
+
+export const getLowStockReport = async () => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const today = getBusinessDate();
+
+  return products
+    .map((product) => buildProductInventory(product, today))
+    .filter((product) => {
+      const reorderLevel = toScaledInteger(
+        product.reorderLevel,
+        QUANTITY_SCALE,
+      );
+
+      return (
+        product.isActive && reorderLevel > 0n && product.inventory.isLowStock
+      );
+    })
+    .map((product) => {
+      const reorderLevel = toScaledInteger(
+        product.reorderLevel,
+        QUANTITY_SCALE,
+      );
+
+      const sellableStock = toScaledInteger(
+        product.inventory.sellableStock,
+        QUANTITY_SCALE,
+      );
+
+      return {
+        productId: product.id,
+        name: product.name,
+        sku: product.sku,
+        category: product.category,
+        reorderLevel: product.reorderLevel,
+
+        sellableStock: product.inventory.sellableStock,
+
+        shortage: fromScaledInteger(
+          reorderLevel - sellableStock,
+          QUANTITY_SCALE,
+        ),
+
+        isBelowReorderLevel: sellableStock < reorderLevel,
+      };
+    })
+    .sort((a, b) => {
+      const aQuantity = toScaledInteger(a.sellableStock, QUANTITY_SCALE);
+
+      const bQuantity = toScaledInteger(b.sellableStock, QUANTITY_SCALE);
+
+      return aQuantity < bQuantity ? -1 : aQuantity > bQuantity ? 1 : 0;
+    });
+};
+
+// --------------------------------------------------
+// EXPIRY REPORT
+// --------------------------------------------------
+
+export const getExpiryReport = async (query = {}) => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const today = getBusinessDate();
+
+  const expiringSoonDate = addDaysToDateKey(today, EXPIRING_SOON_DAYS);
+
+  const status = query.status ?? "ALL";
+
+  if (!["ALL", "EXPIRED", "EXPIRING_SOON"].includes(status)) {
+    throw new AppError("status must be ALL, EXPIRED, or EXPIRING_SOON.", 400);
+  }
+
+  const batches = [];
+
+  for (const product of products) {
+    for (const batch of product.batches) {
+      if (!isPositiveQuantity(batch.remainingQuantity)) {
+        continue;
+      }
+
+      const expiryDate = getDateKey(batch.expiryDate);
+
+      if (!expiryDate) continue;
+
+      const expired = batch.status === "EXPIRED" || expiryDate < today;
+
+      const expiringSoon =
+        batch.status === "ACTIVE" &&
+        !expired &&
+        expiryDate >= today &&
+        expiryDate <= expiringSoonDate;
+
+      // Recalled and quarantined stock is not part of
+      // the ordinary expiry warning report.
+      if (batch.status !== "ACTIVE" && batch.status !== "EXPIRED") {
+        continue;
+      }
+
+      if (status === "EXPIRED" && !expired) continue;
+
+      if (status === "EXPIRING_SOON" && !expiringSoon) {
+        continue;
+      }
+
+      if (status === "ALL" && !expired && !expiringSoon) {
+        continue;
+      }
+
+      batches.push({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+
+        batchId: batch.id,
+        batchNumber: batch.batchNumber,
+        batchStatus: batch.status,
+        expiryDate,
+
+        remainingQuantity: batch.remainingQuantity,
+        purchasePrice: batch.purchasePrice,
+
+        inventoryValue: roundInventoryValue(calculateInventoryValue([batch])),
+
+        daysUntilExpiry: Math.floor(
+          (Date.parse(`${expiryDate}T00:00:00Z`) -
+            Date.parse(`${today}T00:00:00Z`)) /
+            86400000,
+        ),
+
+        expiryStatus: expired ? "EXPIRED" : "EXPIRING_SOON",
+      });
+    }
+  }
+
+  return batches.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
+};
+
+// --------------------------------------------------
+// QUARANTINED STOCK REPORT
+// --------------------------------------------------
+
+export const getQuarantinedStockReport = async () => {
+  const products = await inventoryRepository.findAllInventoryProducts();
+
+  const result = [];
+
+  for (const product of products) {
+    for (const batch of product.batches) {
+      if (
+        batch.status !== "QUARANTINED" ||
+        !isPositiveQuantity(batch.remainingQuantity)
+      ) {
+        continue;
+      }
+
+      result.push({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+
+        batchId: batch.id,
+        batchNumber: batch.batchNumber,
+
+        remainingQuantity: batch.remainingQuantity,
+        purchasePrice: batch.purchasePrice,
+        expiryDate: getDateKey(batch.expiryDate),
+
+        inventoryValue: roundInventoryValue(calculateInventoryValue([batch])),
+      });
+    }
+  }
+
+  return result;
+};
+
+// --------------------------------------------------
+// STOCK MOVEMENT REPORTS
+// --------------------------------------------------
+
+export const getAllStockMovements = async () => {
+  return inventoryRepository.findAllStockMovements();
+};
+
+const buildStockMovementWhere = (query = {}) => {
+  const fromDate = query.fromDate ?? query.from;
+  const toDate = query.toDate ?? query.to;
+
+  return {
+    ...buildDateWhere(fromDate, toDate, "occurredAt"),
+    ...(query.productId ? { productId: query.productId } : {}),
+    ...(query.movementType ? { movementType: query.movementType } : {}),
+    ...(query.referenceType ? { referenceType: query.referenceType } : {}),
+    ...(query.createdById ? { createdById: query.createdById } : {}),
+  };
+};
+
+export const getStockMovementReport = async (query = {}) => {
+  const { page, limit, skip, take } = getPagination(query);
+
+  const where = buildStockMovementWhere(query);
+
+  const result = await inventoryRepository.findStockMovements({
+    where,
+    skip,
+    take,
+  });
+
+  return {
+    ...result,
+    pagination: buildPaginationResult(page, limit, result.total),
+  };
+};
+
+export const getStockMovementSummary = async (query = {}) => {
+  const fromDate = query.fromDate ?? query.from ?? null;
+  const toDate = query.toDate ?? query.to ?? null;
+
+  const where = buildStockMovementWhere(query);
+  const groups = await inventoryRepository.groupStockMovementsByType(where);
+
+  return {
+    fromDate,
+    toDate,
+    totalMovements: groups.reduce(
+      (sum, group) => sum + group._count._all,
+      0,
+    ),
+    byMovementType: groups.map((group) => ({
+      movementType: group.movementType,
+      movementCount: group._count._all,
+      netQuantityDelta: group._sum.quantityDelta?.toString() ?? "0",
+    })),
+  };
+};
+// --------------------------------------------------
+// STOCK ADJUSTMENT REPORT
+// --------------------------------------------------
+
+export const getStockAdjustmentReport = async (query = {}) => {
+  const { page, limit, skip, take } = getPagination(query);
+
+  const where = {
+    ...buildDateWhere(query.fromDate, query.toDate, "postedAt"),
+
+    ...(query.status ? { status: query.status } : {}),
+
+    ...(query.createdById ? { createdById: query.createdById } : {}),
+
+    ...(query.postedById ? { postedById: query.postedById } : {}),
+  };
+
+  const result = await inventoryRepository.findStockAdjustments({
+    where,
+    skip,
+    take,
+  });
+
+  return {
+    ...result,
+    pagination: buildPaginationResult(page, limit, result.total),
+  };
+};
+
+// --------------------------------------------------
+// STOCK WRITE-OFF REPORT
+// --------------------------------------------------
+
+export const getStockWriteOffReport = async (query = {}) => {
+  const { page, limit, skip, take } = getPagination(query);
+
+  const where = {
+    ...buildDateWhere(query.fromDate, query.toDate, "postedAt"),
+
+    ...(query.status ? { status: query.status } : {}),
+
+    ...(query.createdById ? { createdById: query.createdById } : {}),
+
+    ...(query.postedById ? { postedById: query.postedById } : {}),
+  };
+
+  const result = await inventoryRepository.findStockWriteOffs({
+    where,
+    skip,
+    take,
+  });
+
+  return {
+    ...result,
+    pagination: buildPaginationResult(page, limit, result.total),
   };
 };

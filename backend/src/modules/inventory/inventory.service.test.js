@@ -48,12 +48,24 @@ const createBatch = (overrides = {}) => ({
 const createProduct = (overrides = {}) => ({
   id: "product-1",
   name: "Test Medicine",
-  genericName: "Test Generic",
-  strength: "500mg",
-  dosageForm: "Tablet",
   sku: "TEST-001",
   reorderLevel: "10.000",
   isActive: true,
+
+  medicineDetails: {
+    genericName: "Test Generic",
+    strength: "500mg",
+    dosageForm: "Tablet",
+    requiresPrescription: false,
+  },
+
+  cosmeticDetails: null,
+
+  category: {
+    id: "category-1",
+    name: "Medicine",
+    productProfile: "MEDICINE",
+  },
 
   subcategory: null,
   brand: null,

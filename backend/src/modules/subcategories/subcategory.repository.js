@@ -1,7 +1,8 @@
-
 import { prisma } from "../../config/database.js";
 
-
+// --------------------------------------------------
+// LOCK SUBCATEGORY
+// --------------------------------------------------
 
 export const lockSubcategory = async (subcategoryId, db) => {
   return db.$queryRaw`
@@ -12,7 +13,10 @@ export const lockSubcategory = async (subcategoryId, db) => {
   `;
 };
 
-// Create a subcategory.
+// --------------------------------------------------
+// CREATE SUBCATEGORY
+// --------------------------------------------------
+
 export const createSubcategory = async (data, db = prisma) => {
   return db.subcategory.create({
     data,
@@ -21,13 +25,23 @@ export const createSubcategory = async (data, db = prisma) => {
         select: {
           id: true,
           name: true,
+          productProfile: true,
+          isActive: true,
+        },
+      },
+      _count: {
+        select: {
+          products: true,
         },
       },
     },
   });
 };
 
-// Retrieve all subcategories.
+// --------------------------------------------------
+// GET ALL SUBCATEGORIES
+// --------------------------------------------------
+
 export const findAllSubcategories = async (
   { categoryId } = {},
   db = prisma
@@ -39,6 +53,8 @@ export const findAllSubcategories = async (
         select: {
           id: true,
           name: true,
+          productProfile: true,
+          isActive: true,
         },
       },
       _count: {
@@ -47,14 +63,21 @@ export const findAllSubcategories = async (
         },
       },
     },
-    orderBy: {
-      name: "asc",
-    },
+    orderBy: [
+      { category: { name: "asc" } },
+      { name: "asc" },
+    ],
   });
 };
 
-// Find a subcategory by ID.
-export const findSubcategoryById = async (subcategoryId, db = prisma) => {
+// --------------------------------------------------
+// GET SUBCATEGORY BY ID
+// --------------------------------------------------
+
+export const findSubcategoryById = async (
+  subcategoryId,
+  db = prisma
+) => {
   return db.subcategory.findUnique({
     where: {
       id: subcategoryId,
@@ -64,6 +87,8 @@ export const findSubcategoryById = async (subcategoryId, db = prisma) => {
         select: {
           id: true,
           name: true,
+          productProfile: true,
+          isActive: true,
         },
       },
       _count: {
@@ -75,7 +100,10 @@ export const findSubcategoryById = async (subcategoryId, db = prisma) => {
   });
 };
 
-// Find a subcategory by name within a specific category.
+// --------------------------------------------------
+// FIND SUBCATEGORY BY NAME
+// --------------------------------------------------
+
 export const findSubcategoryByName = async (
   categoryId,
   name,
@@ -91,7 +119,10 @@ export const findSubcategoryByName = async (
   });
 };
 
-// Update a subcategory.
+// --------------------------------------------------
+// UPDATE SUBCATEGORY
+// --------------------------------------------------
+
 export const updateSubcategory = async (
   subcategoryId,
   data,
@@ -107,30 +138,85 @@ export const updateSubcategory = async (
         select: {
           id: true,
           name: true,
+          productProfile: true,
+          isActive: true,
+        },
+      },
+      _count: {
+        select: {
+          products: true,
         },
       },
     },
   });
 };
 
-// Delete a subcategory.
-export const deleteSubcategory = async (subcategoryId, db = prisma) => {
+// --------------------------------------------------
+// DELETE SUBCATEGORY
+// --------------------------------------------------
+
+export const deleteSubcategory = async (
+  subcategoryId,
+  db = prisma
+) => {
   return db.subcategory.delete({
     where: {
       id: subcategoryId,
     },
   });
 };
-// Find a parent category by ID.
 
-export const findCategoryById = async (categoryId, db = prisma) => {
+// --------------------------------------------------
+// FIND PARENT CATEGORY
+// --------------------------------------------------
+
+export const findCategoryById = async (
+  categoryId,
+  db = prisma
+) => {
   return db.category.findUnique({
-    where: { id: categoryId },
+    where: {
+      id: categoryId,
+    },
     select: {
       id: true,
       name: true,
+      productProfile: true,
       isActive: true,
     },
   });
 };
 
+
+/**
+ * Get product IDs assigned to a subcategory in deterministic order.
+ */
+export const findProductIdsBySubcategoryId = async (
+  subcategoryId,
+  db = prisma
+) => {
+  const products = await db.product.findMany({
+    where: { subcategoryId },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+
+  return products.map((product) => product.id);
+};
+
+/**
+ * Update the direct category relation for all products
+ * assigned to a subcategory.
+ *
+ * The caller must lock the affected product rows first.
+ */
+export const updateProductsCategoryBySubcategoryId = async (
+  subcategoryId,
+  categoryId,
+  db = prisma
+) => {
+  return db.product.updateMany({
+    where: { subcategoryId },
+    data: { categoryId },
+  });
+};

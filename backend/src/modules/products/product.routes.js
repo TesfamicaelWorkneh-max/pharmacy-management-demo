@@ -1,5 +1,8 @@
+
 import { Router } from "express";
+
 import * as productController from "./product.controller.js";
+
 import {
   validateCreateProduct,
   validateUpdateProduct,
@@ -7,37 +10,40 @@ import {
   validateCreateProductUnit,
   validateUpdateProductUnit,
   validateProductAndUnitId,
+  validateGetProductsQuery,
 } from "./product.validation.js";
+import  authenticate  from "../../middlewares/authenticate.middleware.js";
+import  authorize  from "../../middlewares/authorize.middleware.js";
 
-import authenticate from "../../middlewares/authenticate.middleware.js";
-import authorize from "../../middlewares/authorize.middleware.js";
 const router = Router();
 
-// All product routes require authentication.
+// --------------------------------------------------
+// AUTHENTICATION
+// --------------------------------------------------
+
 router.use(authenticate);
 
-// Create product - Manager only.
-router.post(
-  "/",
-  authorize("MANAGER"),
-  validateCreateProduct,
-  productController.createProduct
-);
+// --------------------------------------------------
+// PRODUCT ROUTES
+// --------------------------------------------------
 
-// Retrieve all products - Authenticated employees.
-router.get(
-  "/",
-  productController.getAllProducts
-);
-
-// Retrieve one product - Authenticated employees.
+// GET ALL PRODUCTS
+router
+  .route("/")
+  .get(validateGetProductsQuery, productController.getAllProducts)
+  .post(
+    authorize("MANAGER"),
+    validateCreateProduct,
+    productController.createProduct
+  );
+// GET PRODUCT BY ID
 router.get(
   "/:id",
   validateProductId,
   productController.getProductById
 );
 
-// Update product - Manager only.
+// UPDATE PRODUCT
 router.patch(
   "/:id",
   authorize("MANAGER"),
@@ -46,33 +52,43 @@ router.patch(
   productController.updateProduct
 );
 
-// Deactivate product - Manager only.
+// DEACTIVATE PRODUCT
 router.delete(
   "/:id",
   authorize("MANAGER"),
   validateProductId,
   productController.deactivateProduct
 );
+// REACTIVATE PRODUCT
+router.patch(
+  "/:id/activate",
+  authorize("MANAGER"),
+  validateProductId,
+  productController.reactivateProduct
+);
+// --------------------------------------------------
+// PRODUCT UNIT ROUTES
+// --------------------------------------------------
+
+// CREATE PRODUCT UNIT
 router.post(
   "/:id/units",
-  
   authorize("MANAGER"),
   validateProductId,
   validateCreateProductUnit,
   productController.createProductUnit
 );
 
-// Update a packaging unit.
+// UPDATE PRODUCT UNIT
 router.patch(
   "/:id/units/:unitId",
-  
   authorize("MANAGER"),
   validateProductAndUnitId,
   validateUpdateProductUnit,
   productController.updateProductUnit
 );
 
-// Deactivate a packaging unit.
+// DEACTIVATE PRODUCT UNIT
 router.delete(
   "/:id/units/:unitId/deactivate",
   authorize("MANAGER"),
@@ -80,11 +96,12 @@ router.delete(
   productController.deactivateProductUnit
 );
 
-// Reactivate a packaging unit - Manager only.
+// REACTIVATE PRODUCT UNIT
 router.patch(
   "/:id/units/:unitId/activate",
   authorize("MANAGER"),
   validateProductAndUnitId,
   productController.reactivateProductUnit
 );
+
 export default router;

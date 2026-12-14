@@ -1,14 +1,28 @@
 
 import { prisma } from "../../config/database.js";
 
-// Create a category.
+// --------------------------------------------------
+// CREATE CATEGORY
+// --------------------------------------------------
+
 export const create = async (data, db = prisma) => {
   return db.category.create({
     data,
+    include: {
+      _count: {
+        select: {
+          products: true,
+          subcategories: true,
+        },
+      },
+    },
   });
 };
 
-// Retrieve all categories.
+// --------------------------------------------------
+// GET ALL CATEGORIES
+// --------------------------------------------------
+
 export const findAll = async (db = prisma) => {
   return db.category.findMany({
     orderBy: {
@@ -17,6 +31,7 @@ export const findAll = async (db = prisma) => {
     include: {
       _count: {
         select: {
+          products: true,
           subcategories: true,
         },
       },
@@ -24,7 +39,10 @@ export const findAll = async (db = prisma) => {
   });
 };
 
-// Retrieve one category.
+// --------------------------------------------------
+// GET CATEGORY BY ID
+// --------------------------------------------------
+
 export const findById = async (id, db = prisma) => {
   return db.category.findUnique({
     where: { id },
@@ -33,9 +51,17 @@ export const findById = async (id, db = prisma) => {
         orderBy: {
           name: "asc",
         },
+        include: {
+          _count: {
+            select: {
+              products: true,
+            },
+          },
+        },
       },
       _count: {
         select: {
+          products: true,
           subcategories: true,
         },
       },
@@ -43,29 +69,64 @@ export const findById = async (id, db = prisma) => {
   });
 };
 
-// Find a category by name.
+// --------------------------------------------------
+// FIND CATEGORY BY NAME
+// --------------------------------------------------
+
 export const findByName = async (name, db = prisma) => {
   return db.category.findUnique({
     where: { name },
   });
 };
 
-// Update a category.
+// --------------------------------------------------
+// COUNT PRODUCTS BELONGING TO A CATEGORY
+// --------------------------------------------------
+
+export const countProductsByCategory = async (
+  categoryId,
+  db = prisma
+) => {
+  return db.product.count({
+    where: {
+      categoryId,
+    },
+  });
+};
+
+// --------------------------------------------------
+// UPDATE CATEGORY
+// --------------------------------------------------
+
 export const update = async (id, data, db = prisma) => {
   return db.category.update({
     where: { id },
     data,
+    include: {
+      _count: {
+        select: {
+          products: true,
+          subcategories: true,
+        },
+      },
+    },
   });
 };
 
-// Delete a category.
+// --------------------------------------------------
+// DELETE CATEGORY
+// --------------------------------------------------
+
 export const deleteById = async (id, db = prisma) => {
   return db.category.delete({
     where: { id },
   });
 };
 
-// Lock a category row inside a transaction.
+// --------------------------------------------------
+// LOCK CATEGORY ROW
+// --------------------------------------------------
+
 export const lockCategory = async (categoryId, db) => {
   return db.$queryRaw`
     SELECT "id"

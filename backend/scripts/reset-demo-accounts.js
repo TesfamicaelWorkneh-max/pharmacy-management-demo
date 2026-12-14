@@ -24,28 +24,58 @@ async function resetDemoAccounts() {
   try {
     console.log("Preparing demonstration accounts...");
 
-    // Hash the password before starting the transaction.
     const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 12);
 
     await prisma.$transaction(async (tx) => {
-      // Remove all existing sessions.
-      await tx.session.deleteMany();
+      const usernames = demoAccounts.map(
+        (account) => account.username
+      );
 
-      // Remove all existing user accounts.
-      await tx.user.deleteMany();
-
-      // Create the three demonstration accounts.
-      await tx.user.createMany({
-        data: demoAccounts.map((account) => ({
-          username: account.username,
-          passwordHash,
-          role: account.role,
-          isActive: true,
-        })),
+      // Find existing demonstration accounts.
+      const existingUsers = await tx.user.findMany({
+        where: {
+          username: {
+            in: usernames,
+          },
+        },
+        select: {
+          id: true,
+        },
       });
+
+      // Revoke sessions belonging only to these accounts.
+      if (existingUsers.length > 0) {
+        await tx.session.deleteMany({
+          where: {
+            userId: {
+              in: existingUsers.map((user) => user.id),
+            },
+          },
+        });
+      }
+
+      // Create missing accounts or reset existing ones.
+      for (const account of demoAccounts) {
+        await tx.user.upsert({
+          where: {
+            username: account.username,
+          },
+          create: {
+            username: account.username,
+            passwordHash,
+            role: account.role,
+            isActive: true,
+          },
+          update: {
+            passwordHash,
+            role: account.role,
+            isActive: true,
+          },
+        });
+      }
     });
 
-    console.log("\nDemo accounts created successfully!\n");
+    console.log("\nDemo accounts prepared successfully!\n");
 
     for (const account of demoAccounts) {
       console.log(
@@ -53,9 +83,11 @@ async function resetDemoAccounts() {
       );
     }
 
-    console.log("\nYour pharmacy is ready for the demonstration.");
+    console.log(
+      "\nExisting pharmacy records have been preserved."
+    );
   } catch (error) {
-    console.error("Failed to reset demo accounts:", error);
+    console.error("Failed to prepare demo accounts:", error);
     process.exitCode = 1;
   } finally {
     await prisma.$disconnect();

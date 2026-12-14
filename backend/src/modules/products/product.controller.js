@@ -1,7 +1,10 @@
 
 import * as productService from "./product.service.js";
 
-// Create a new product.
+// --------------------------------------------------
+// CREATE PRODUCT
+// --------------------------------------------------
+
 export const createProduct = async (req, res, next) => {
   try {
     const product = await productService.createProduct(req.body);
@@ -18,16 +21,22 @@ export const createProduct = async (req, res, next) => {
   }
 };
 
-// Retrieve all products.
+// --------------------------------------------------
+// GET ALL PRODUCTS
+// --------------------------------------------------
+
 export const getAllProducts = async (req, res, next) => {
   try {
-    const products = await productService.getAllProducts();
+    const result = await productService.getAllProducts(
+      req.validatedQuery
+    );
 
     return res.status(200).json({
       status: "success",
-      results: products.length,
+      results: result.products.length,
+      pagination: result.pagination,
       data: {
-        products,
+        products: result.products,
       },
     });
   } catch (error) {
@@ -35,7 +44,10 @@ export const getAllProducts = async (req, res, next) => {
   }
 };
 
-// Retrieve a product by ID.
+// --------------------------------------------------
+// GET PRODUCT BY ID
+// --------------------------------------------------
+
 export const getProductById = async (req, res, next) => {
   try {
     const product = await productService.getProductById(
@@ -53,7 +65,10 @@ export const getProductById = async (req, res, next) => {
   }
 };
 
-// Update product information.
+// --------------------------------------------------
+// UPDATE PRODUCT
+// --------------------------------------------------
+
 export const updateProduct = async (req, res, next) => {
   try {
     const product = await productService.updateProduct(
@@ -73,20 +88,47 @@ export const updateProduct = async (req, res, next) => {
   }
 };
 
-// Deactivate a product.
+// --------------------------------------------------
+// DEACTIVATE PRODUCT
+// --------------------------------------------------
+
 export const deactivateProduct = async (req, res, next) => {
   try {
     await productService.deactivateProduct(req.params.id);
 
-    return res.status(204).send();
+    return res.status(200).json({
+      status: "success",
+      message: "Product deactivated successfully.",
+    });
   } catch (error) {
     next(error);
   }
 };
+// --------------------------------------------------
+// REACTIVATE PRODUCT
+// --------------------------------------------------
 
+export const reactivateProduct = async (req, res, next) => {
+  try {
+    const product = await productService.reactivateProduct(
+      req.params.id
+    );
 
+    return res.status(200).json({
+      status: "success",
+      message: "Product reactivated successfully.",
+      data: {
+        product,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+// --------------------------------------------------
+// CREATE PRODUCT UNIT
+// --------------------------------------------------
 
-// Add a packaging unit to a product.
 export const createProductUnit = async (req, res, next) => {
   try {
     const unit = await productService.createProductUnit(
@@ -106,7 +148,10 @@ export const createProductUnit = async (req, res, next) => {
   }
 };
 
-// Update a product packaging unit.
+// --------------------------------------------------
+// UPDATE PRODUCT UNIT
+// --------------------------------------------------
+
 export const updateProductUnit = async (req, res, next) => {
   try {
     const unit = await productService.updateProductUnit(
@@ -127,7 +172,10 @@ export const updateProductUnit = async (req, res, next) => {
   }
 };
 
-// Soft-deactivate a product packaging unit.
+// --------------------------------------------------
+// DEACTIVATE PRODUCT UNIT
+// --------------------------------------------------
+
 export const deactivateProductUnit = async (req, res, next) => {
   try {
     await productService.deactivateProductUnit(
@@ -135,20 +183,33 @@ export const deactivateProductUnit = async (req, res, next) => {
       req.params.unitId
     );
 
-    return res.status(204).send();
+    return res.status(200).json({
+      status: "success",
+      message: "Product unit deactivated successfully.",
+    });
   } catch (error) {
     next(error);
   }
 };
-// Reactivate a previously deactivated product unit.
+
+// --------------------------------------------------
+// REACTIVATE PRODUCT UNIT
+// --------------------------------------------------
+
+// --------------------------------------------------
+// REACTIVATE PRODUCT UNIT
+// --------------------------------------------------
+
 export const reactivateProductUnit = async (req, res, next) => {
   try {
+    const { id: productId, unitId } = req.params;
+
     const unit = await productService.reactivateProductUnit(
-      req.params.id,
-      req.params.unitId
+      productId,
+      unitId
     );
 
-    return res.status(200).json({
+    res.status(200).json({
       status: "success",
       message: "Product unit reactivated successfully.",
       data: {

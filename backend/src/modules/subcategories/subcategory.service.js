@@ -2,6 +2,7 @@
 import { prisma } from "../../config/database.js";
 import * as subcategoryRepository from "./subcategory.repository.js";
 import * as categoryRepository from "../categories/category.repository.js";
+import * as productRepository from "../products/product.repository.js";
 import AppError from "../../utils/appError.js";
 
 // --------------------------------------------------
@@ -20,7 +21,14 @@ const runTransactionWithRetry = async (callback) => {
         }
       );
     } catch (error) {
-      if (error.code !== "P2034" || attempt === maxAttempts) {
+      const isSerializationConflict =
+        error.code === "P2034" ||
+        error.code === "40001" ||
+        error.meta?.code === "40001" ||
+        error.message?.includes("could not serialize access") ||
+        error.message?.includes("TransactionWriteConflict");
+
+      if (!isSerializationConflict || attempt === maxAttempts) {
         throw error;
       }
     }
@@ -31,29 +39,48 @@ const runTransactionWithRetry = async (callback) => {
 // CATEGORY LOCKING
 // --------------------------------------------------
 
-// Lock multiple category rows in a deterministic order.
-// This reduces the risk of deadlocks when moving subcategories.
+/**
+ * Locks category rows in a deterministic order.
+ *
+ * Locking parent categories before subcategories
+ * helps coordinate category and subcategory operations.
+ */
 const lockCategoriesInOrder = async (categoryIds, tx) => {
-  const uniqueCategoryIds = [...new Set(categoryIds)].sort();
+  const uniqueCategoryIds = [
+    ...new Set(categoryIds.filter(Boolean)),
+  ].sort();
 
   for (const categoryId of uniqueCategoryIds) {
     await categoryRepository.lockCategory(categoryId, tx);
   }
 };
 
-// This helper assumes the category row is already locked.
+// --------------------------------------------------
+// VALIDATE ACTIVE CATEGORY
+// --------------------------------------------------
+
+/**
+ * The category must exist and be active before
+ * a subcategory is created, moved or activated.
+ *
+ * The category should already be locked by the caller.
+ */
 const validateActiveCategory = async (categoryId, tx) => {
-  const category = await subcategoryRepository.findCategoryById(
-    categoryId,
-    tx
-  );
+  const category =
+    await subcategoryRepository.findCategoryById(
+      categoryId,
+      tx
+    );
 
   if (!category) {
     throw new AppError("Category not found.", 404);
   }
 
   if (!category.isActive) {
-    throw new AppError("Cannot use an inactive category.", 409);
+    throw new AppError(
+      "Cannot use an inactive category.",
+      409
+    );
   }
 
   return category;
@@ -67,9 +94,10 @@ export const createSubcategory = async ({ name, categoryId }) => {
   return runTransactionWithRetry(async (tx) => {
     const normalizedName = name.trim();
 
-    // Lock the parent category before creating a child.
+    // Lock the parent category first.
     await lockCategoriesInOrder([categoryId], tx);
 
+    // Only active categories can receive subcategories.
     await validateActiveCategory(categoryId, tx);
 
     const existingSubcategory =
@@ -108,26 +136,35 @@ export const createSubcategory = async ({ name, categoryId }) => {
 };
 
 // --------------------------------------------------
-// GET SUBCATEGORIES
+// GET ALL SUBCATEGORIES
 // --------------------------------------------------
 
 export const getAllSubcategories = async ({ categoryId } = {}) => {
   if (categoryId) {
-    const category = await subcategoryRepository.findCategoryById(
-      categoryId
-    );
+    const category =
+      await subcategoryRepository.findCategoryById(
+        categoryId
+      );
 
     if (!category) {
       throw new AppError("Category not found.", 404);
     }
   }
 
-  return subcategoryRepository.findAllSubcategories({ categoryId });
+  return subcategoryRepository.findAllSubcategories({
+    categoryId,
+  });
 };
+
+// --------------------------------------------------
+// GET SUBCATEGORY BY ID
+// --------------------------------------------------
 
 export const getSubcategoryById = async (subcategoryId) => {
   const subcategory =
-    await subcategoryRepository.findSubcategoryById(subcategoryId);
+    await subcategoryRepository.findSubcategoryById(
+      subcategoryId
+    );
 
   if (!subcategory) {
     throw new AppError("Subcategory not found.", 404);
@@ -140,9 +177,12 @@ export const getSubcategoryById = async (subcategoryId) => {
 // UPDATE SUBCATEGORY
 // --------------------------------------------------
 
-export const updateSubcategory = async (subcategoryId, data) => {
+export const updateSubcategory = async (
+  subcategoryId,
+  data
+) => {
   return runTransactionWithRetry(async (tx) => {
-    // Initial read tells us which category rows must be locked.
+    // Initial read identifies the current parent category.
     const initialSubcategory =
       await subcategoryRepository.findSubcategoryById(
         subcategoryId,
@@ -153,19 +193,21 @@ export const updateSubcategory = async (subcategoryId, data) => {
       throw new AppError("Subcategory not found.", 404);
     }
 
+    const oldCategoryId = initialSubcategory.categoryId;
+
     const targetCategoryId =
-      data.categoryId ?? initialSubcategory.categoryId;
+      data.categoryId ?? oldCategoryId;
 
     const targetName =
       data.name?.trim() ?? initialSubcategory.name;
 
     // Lock old and target categories in deterministic order.
     await lockCategoriesInOrder(
-      [initialSubcategory.categoryId, targetCategoryId],
+      [oldCategoryId, targetCategoryId],
       tx
     );
 
-    // Lock the subcategory only after its category rows.
+    // Lock the subcategory after its parent categories.
     await subcategoryRepository.lockSubcategory(
       subcategoryId,
       tx
@@ -182,19 +224,48 @@ export const updateSubcategory = async (subcategoryId, data) => {
       throw new AppError("Subcategory not found.", 404);
     }
 
-    // Do not continue using stale parent information.
-    if (
-      currentSubcategory.categoryId !==
-      initialSubcategory.categoryId
-    ) {
+    // Prevent using stale parent information.
+    if (currentSubcategory.categoryId !== oldCategoryId) {
       throw new AppError(
         "The subcategory was changed concurrently. Please try again.",
         409
       );
     }
 
-    // The destination category must be active.
-    await validateActiveCategory(targetCategoryId, tx);
+    // Destination category must exist and be active.
+    const targetCategory =
+      await validateActiveCategory(
+        targetCategoryId,
+        tx
+      );
+
+    // ------------------------------------------------
+    // PRODUCT PROFILE COMPATIBILITY
+    // ------------------------------------------------
+
+    const isMovingToAnotherCategory =
+      targetCategoryId !== oldCategoryId;
+
+    const hasProducts =
+      currentSubcategory._count.products > 0;
+
+    if (isMovingToAnotherCategory && hasProducts) {
+      const sourceCategory = currentSubcategory.category;
+
+      if (
+        sourceCategory.productProfile !==
+        targetCategory.productProfile
+      ) {
+        throw new AppError(
+          "Cannot move a subcategory containing products to a category with a different product profile.",
+          409
+        );
+      }
+    }
+
+    // ------------------------------------------------
+    // DUPLICATE NAME CHECK
+    // ------------------------------------------------
 
     const existingSubcategory =
       await subcategoryRepository.findSubcategoryByName(
@@ -213,6 +284,63 @@ export const updateSubcategory = async (subcategoryId, data) => {
       );
     }
 
+    // ------------------------------------------------
+    // MOVE PRODUCTS TO THE NEW CATEGORY
+    // ------------------------------------------------
+
+    if (isMovingToAnotherCategory && hasProducts) {
+      // Get affected products in deterministic order.
+      const productIds =
+        await subcategoryRepository.findProductIdsBySubcategoryId(
+          subcategoryId,
+          tx
+        );
+
+      // Lock products after category and subcategory locks.
+      for (const productId of productIds) {
+        await productRepository.lockProduct(productId, tx);
+      }
+
+      // Verify that the affected product set has not changed.
+      const productsStillAssigned =
+        await subcategoryRepository.findProductIdsBySubcategoryId(
+          subcategoryId,
+          tx
+        );
+
+      const productSetChanged =
+        productsStillAssigned.length !== productIds.length ||
+        productsStillAssigned.some(
+          (productId, index) => productId !== productIds[index]
+        );
+
+      if (productSetChanged) {
+        throw new AppError(
+          "Products assigned to this subcategory changed concurrently. Please try again.",
+          409
+        );
+      }
+
+      // Update every product's direct category relation.
+      const updateResult =
+        await subcategoryRepository.updateProductsCategoryBySubcategoryId(
+          subcategoryId,
+          targetCategoryId,
+          tx
+        );
+
+      if (updateResult.count !== productIds.length) {
+        throw new AppError(
+          "Not all products could be moved to the target category. Please try again.",
+          409
+        );
+      }
+    }
+
+    // ------------------------------------------------
+    // BUILD UPDATE DATA
+    // ------------------------------------------------
+
     const updateData = {};
 
     if (data.name !== undefined) {
@@ -229,6 +357,10 @@ export const updateSubcategory = async (subcategoryId, data) => {
         400
       );
     }
+
+    // ------------------------------------------------
+    // UPDATE SUBCATEGORY
+    // ------------------------------------------------
 
     try {
       return await subcategoryRepository.updateSubcategory(
@@ -255,43 +387,7 @@ export const updateSubcategory = async (subcategoryId, data) => {
 
 export const deactivateSubcategory = async (subcategoryId) => {
   return runTransactionWithRetry(async (tx) => {
-    await subcategoryRepository.lockSubcategory(
-      subcategoryId,
-      tx
-    );
-
-    const subcategory =
-      await subcategoryRepository.findSubcategoryById(
-        subcategoryId,
-        tx
-      );
-
-    if (!subcategory) {
-      throw new AppError("Subcategory not found.", 404);
-    }
-
-    if (!subcategory.isActive) {
-      throw new AppError(
-        "Subcategory is already inactive.",
-        409
-      );
-    }
-
-    return subcategoryRepository.updateSubcategory(
-      subcategoryId,
-      { isActive: false },
-      tx
-    );
-  });
-};
-
-// --------------------------------------------------
-// ACTIVATE SUBCATEGORY
-// --------------------------------------------------
-
-export const activateSubcategory = async (subcategoryId) => {
-  return runTransactionWithRetry(async (tx) => {
-    // Read the parent ID before locking.
+    // Read the parent ID before acquiring locks.
     const initialSubcategory =
       await subcategoryRepository.findSubcategoryById(
         subcategoryId,
@@ -302,7 +398,7 @@ export const activateSubcategory = async (subcategoryId) => {
       throw new AppError("Subcategory not found.", 404);
     }
 
-    // Parent category must be locked before the subcategory.
+    // Always lock parent category before subcategory.
     await lockCategoriesInOrder(
       [initialSubcategory.categoryId],
       tx
@@ -325,7 +421,73 @@ export const activateSubcategory = async (subcategoryId) => {
     }
 
     if (
-      subcategory.categoryId !== initialSubcategory.categoryId
+      subcategory.categoryId !==
+      initialSubcategory.categoryId
+    ) {
+      throw new AppError(
+        "The subcategory was changed concurrently. Please try again.",
+        409
+      );
+    }
+
+    if (!subcategory.isActive) {
+      throw new AppError(
+        "Subcategory is already inactive.",
+        409
+      );
+    }
+
+    // Preserve the record and its product relationships.
+    return subcategoryRepository.updateSubcategory(
+      subcategoryId,
+      { isActive: false },
+      tx
+    );
+  });
+};
+
+// --------------------------------------------------
+// ACTIVATE SUBCATEGORY
+// --------------------------------------------------
+
+export const activateSubcategory = async (subcategoryId) => {
+  return runTransactionWithRetry(async (tx) => {
+    // Initial read identifies the parent category.
+    const initialSubcategory =
+      await subcategoryRepository.findSubcategoryById(
+        subcategoryId,
+        tx
+      );
+
+    if (!initialSubcategory) {
+      throw new AppError("Subcategory not found.", 404);
+    }
+
+    // Parent category must be locked first.
+    await lockCategoriesInOrder(
+      [initialSubcategory.categoryId],
+      tx
+    );
+
+    await subcategoryRepository.lockSubcategory(
+      subcategoryId,
+      tx
+    );
+
+    // Re-read after acquiring locks.
+    const subcategory =
+      await subcategoryRepository.findSubcategoryById(
+        subcategoryId,
+        tx
+      );
+
+    if (!subcategory) {
+      throw new AppError("Subcategory not found.", 404);
+    }
+
+    if (
+      subcategory.categoryId !==
+      initialSubcategory.categoryId
     ) {
       throw new AppError(
         "The subcategory was changed concurrently. Please try again.",
@@ -340,7 +502,11 @@ export const activateSubcategory = async (subcategoryId) => {
       );
     }
 
-    await validateActiveCategory(subcategory.categoryId, tx);
+    // An inactive parent category cannot have an active child.
+    await validateActiveCategory(
+      subcategory.categoryId,
+      tx
+    );
 
     return subcategoryRepository.updateSubcategory(
       subcategoryId,
@@ -351,36 +517,18 @@ export const activateSubcategory = async (subcategoryId) => {
 };
 
 // --------------------------------------------------
-// DELETE SUBCATEGORY
+// DELETE SUBCATEGORY — SOFT DELETE
 // --------------------------------------------------
 
+/**
+ * Subcategories are never permanently deleted through
+ * this operation.
+ *
+ * Deactivation preserves:
+ * - Existing product relationships
+ * - Inventory references
+ * - Historical records
+ */
 export const deleteSubcategory = async (subcategoryId) => {
-  return runTransactionWithRetry(async (tx) => {
-    await subcategoryRepository.lockSubcategory(
-      subcategoryId,
-      tx
-    );
-
-    const subcategory =
-      await subcategoryRepository.findSubcategoryById(
-        subcategoryId,
-        tx
-      );
-
-    if (!subcategory) {
-      throw new AppError("Subcategory not found.", 404);
-    }
-
-    if (subcategory._count.products > 0) {
-      throw new AppError(
-        "This subcategory cannot be deleted because it contains products.",
-        409
-      );
-    }
-
-    return subcategoryRepository.deleteSubcategory(
-      subcategoryId,
-      tx
-    );
-  });
+  return deactivateSubcategory(subcategoryId);
 };

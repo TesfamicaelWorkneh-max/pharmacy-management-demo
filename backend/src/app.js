@@ -15,12 +15,22 @@ import brandRoutes from "./modules/brands/brand.routes.js";
 import productRoutes from "./modules/products/product.routes.js";
 import stockRoutes from "./modules/stock/stock-receipt.routes.js";
 import stockAdjustmentRoutes from "./modules/stock/stock-adjustment.routes.js";
+import stockWriteOffRoutes from "./modules/stock/stock-write-off.routes.js";
+import salesOrderRoutes from "./modules/sales-order/sales-order.routes.js";
 import inventoryRoutes from "./modules/inventory/inventory.routes.js";
+import paymentRoutes from "./modules/payment/payment.routes.js";
+import checkoutRoutes from "./modules/checkout/checkout.routes.js";
+import returnsRoutes from "./modules/returns/returns.routes.js";
+import reportsRoutes from "./modules/reports/reports.routes.js";
+import productRequestsRoutes from "./modules/product-requests/product-requests.routes.js";
+import supplierRoutes from "./modules/suppliers/supplier.routes.js";
+
+
 dotenv.config();
 export const app = express();
 app.use(helmet());
 app.use(cors({
-  origin: "http://localhost:3001",
+  origin: "http://localhost:3000",
   credentials: true,
 }));
 app.use(express.json());
@@ -34,9 +44,16 @@ app.use("/api/subcategories", subcategoryRoutes);
 app.use("/api/brands", brandRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/stock/receipts", stockRoutes);
-app.use("/api/stock/receipts", stockRoutes);
+app.use("/api/suppliers", supplierRoutes);
+app.use("/api/stock/write-offs", stockWriteOffRoutes);
 app.use("/api/stock/adjustments", stockAdjustmentRoutes);
 app.use("/api/inventory", inventoryRoutes);
+app.use("/api/sales-orders", salesOrderRoutes);
+app.use("/api/payments", paymentRoutes);
+app.use("/api/checkout", checkoutRoutes);
+app.use("/api/returns", returnsRoutes);
+app.use("/api/reports", reportsRoutes);
+app.use("/api/product-requests", productRequestsRoutes);
 app.get(
   "/api/test/manager",
   authenticate,

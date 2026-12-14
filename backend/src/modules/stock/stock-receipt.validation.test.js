@@ -11,14 +11,21 @@ import {
 // TEST DATA
 // --------------------------------------------------
 
+const supplierId = "55555555-5555-4555-8555-555555555555";
 const productId = "11111111-1111-4111-8111-111111111111";
 const purchaseUnitId = "22222222-2222-4222-8222-222222222222";
 const baseUnitId = "33333333-3333-4333-8333-333333333333";
 const packUnitId = "44444444-4444-4444-8444-444444444444";
 
 const validReceipt = {
-  supplierName: "ABC Pharmaceuticals",
+  supplierId,
   supplierInvoiceNumber: "INV-2026-001",
+
+  vatAmount: "90.00",
+  transportationCost: "150.00",
+  otherCharges: "25.00",
+  discountAmount: "20.00",
+
   items: [
     {
       productId,
@@ -28,6 +35,7 @@ const validReceipt = {
       purchasePricePerPurchaseUnit: "500.00",
       expiryDate: "2028-12-31",
       notes: "First delivery",
+
       unitPrices: [
         {
           productUnitId: baseUnitId,
@@ -70,8 +78,30 @@ describe("Create stock receipt validation", () => {
     assert.equal(result.success, true);
   });
 
-  it("rejects missing supplier name", () => {
-    const { supplierName, ...data } = validReceipt;
+  it("rejects missing supplier ID", () => {
+    const { supplierId, ...data } = validReceipt;
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects invalid supplier ID", () => {
+    const data = {
+      ...validReceipt,
+      supplierId: "invalid-id",
+    };
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects client-supplied supplier name", () => {
+    const data = {
+      ...validReceipt,
+      supplierName: "ABC Pharmaceuticals",
+    };
 
     const result = createStockReceiptSchema.safeParse(data);
 
@@ -211,6 +241,78 @@ describe("Create stock receipt validation", () => {
 
     assert.equal(result.success, false);
   });
+
+  it("accepts optional invoice charges when omitted", () => {
+    const {
+      vatAmount,
+      transportationCost,
+      otherCharges,
+      discountAmount,
+      ...data
+    } = validReceipt;
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, true);
+  });
+
+  it("accepts zero invoice charges", () => {
+    const data = {
+      ...validReceipt,
+      vatAmount: "0",
+      transportationCost: "0.00",
+      otherCharges: "0",
+      discountAmount: "0.00",
+    };
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, true);
+  });
+
+  it("rejects negative VAT", () => {
+    const data = {
+      ...validReceipt,
+      vatAmount: "-10.00",
+    };
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects invoice charges with more than 2 decimal places", () => {
+    const data = {
+      ...validReceipt,
+      transportationCost: "100.123",
+    };
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects invoice charges exceeding the allowed integer digits", () => {
+    const data = {
+      ...validReceipt,
+      vatAmount: "100000000000000.00",
+    };
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, false);
+  });
+
+  it("accepts a valid numeric invoice charge", () => {
+    const data = {
+      ...validReceipt,
+      vatAmount: 90,
+    };
+
+    const result = createStockReceiptSchema.safeParse(data);
+
+    assert.equal(result.success, true);
+  });
 });
 
 // --------------------------------------------------
@@ -218,12 +320,63 @@ describe("Create stock receipt validation", () => {
 // --------------------------------------------------
 
 describe("Update stock receipt validation", () => {
-  it("accepts supplier name update", () => {
+  it("accepts supplier ID update", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      supplierId,
+    });
+
+    assert.equal(result.success, true);
+  });
+
+  it("rejects invalid supplier ID update", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      supplierId: "invalid-id",
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects supplier name update", () => {
     const result = updateStockReceiptSchema.safeParse({
       supplierName: "Updated Supplier",
     });
 
+    assert.equal(result.success, false);
+  });
+
+  it("accepts invoice number update", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      supplierInvoiceNumber: "INV-UPDATED-001",
+    });
+
     assert.equal(result.success, true);
+  });
+
+  it("accepts invoice financial field updates", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      vatAmount: "100.00",
+      transportationCost: "50.00",
+      otherCharges: "20.00",
+      discountAmount: "10.00",
+    });
+
+    assert.equal(result.success, true);
+  });
+
+  it("accepts zero invoice charge updates", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      vatAmount: "0",
+    });
+
+    assert.equal(result.success, true);
+  });
+
+  it("rejects negative invoice charge updates", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      vatAmount: "-10.00",
+    });
+
+    assert.equal(result.success, false);
   });
 
   it("accepts receipt item updates", () => {

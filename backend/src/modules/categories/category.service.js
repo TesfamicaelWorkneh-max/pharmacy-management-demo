@@ -1,14 +1,19 @@
-
 import { prisma } from "../../config/database.js";
 import * as categoryRepository from "./category.repository.js";
 import AppError from "../../utils/appError.js";
 
-// Execute an operation inside a database transaction.
+// --------------------------------------------------
+// DATABASE TRANSACTION
+// --------------------------------------------------
+
 const runTransaction = async (callback) => {
   return prisma.$transaction(async (tx) => callback(tx));
 };
 
-// Create a category.
+// --------------------------------------------------
+// CREATE CATEGORY
+// --------------------------------------------------
+
 export const createCategory = async (data) => {
   const name = data.name.trim();
 
@@ -16,6 +21,7 @@ export const createCategory = async (data) => {
     return await categoryRepository.create({
       name,
       description: data.description?.trim() || null,
+      productProfile: data.productProfile ?? "GENERAL",
     });
   } catch (error) {
     if (error.code === "P2002") {
@@ -26,12 +32,18 @@ export const createCategory = async (data) => {
   }
 };
 
-// Retrieve all categories.
+// --------------------------------------------------
+// GET ALL CATEGORIES
+// --------------------------------------------------
+
 export const getAllCategories = async () => {
   return categoryRepository.findAll();
 };
 
-// Retrieve one category.
+// --------------------------------------------------
+// GET CATEGORY BY ID
+// --------------------------------------------------
+
 export const getCategoryById = async (id) => {
   const category = await categoryRepository.findById(id);
 
@@ -42,9 +54,13 @@ export const getCategoryById = async (id) => {
   return category;
 };
 
-// Update a category.
+// --------------------------------------------------
+// UPDATE CATEGORY
+// --------------------------------------------------
+
 export const updateCategory = async (id, data) => {
   return runTransaction(async (tx) => {
+    // Lock the category to prevent conflicting updates.
     await categoryRepository.lockCategory(id, tx);
 
     const category = await categoryRepository.findById(id, tx);
@@ -55,13 +71,15 @@ export const updateCategory = async (id, data) => {
 
     const updateData = {};
 
+    // ----------------------------------------------
+    // UPDATE NAME
+    // ----------------------------------------------
+
     if (data.name !== undefined) {
       const name = data.name.trim();
 
-      const existingCategory = await categoryRepository.findByName(
-        name,
-        tx
-      );
+      const existingCategory =
+        await categoryRepository.findByName(name, tx);
 
       if (existingCategory && existingCategory.id !== id) {
         throw new AppError("Category name already exists.", 409);
@@ -70,12 +88,43 @@ export const updateCategory = async (id, data) => {
       updateData.name = name;
     }
 
+    // ----------------------------------------------
+    // UPDATE DESCRIPTION
+    // ----------------------------------------------
+
     if (data.description !== undefined) {
       updateData.description = data.description?.trim() || null;
     }
 
+    // ----------------------------------------------
+    // UPDATE PRODUCT PROFILE
+    // ----------------------------------------------
+
+    if (data.productProfile !== undefined) {
+      if (data.productProfile !== category.productProfile) {
+        const productCount =
+          await categoryRepository.countProductsByCategory(id, tx);
+
+        if (productCount > 0) {
+          throw new AppError(
+            "Cannot change the product profile because this category already contains products.",
+            409
+          );
+        }
+      }
+
+      updateData.productProfile = data.productProfile;
+    }
+
+    // ----------------------------------------------
+    // CHECK EMPTY UPDATE
+    // ----------------------------------------------
+
     if (Object.keys(updateData).length === 0) {
-      throw new AppError("No valid fields provided for update.", 400);
+      throw new AppError(
+        "No valid fields provided for update.",
+        400
+      );
     }
 
     try {
@@ -90,7 +139,10 @@ export const updateCategory = async (id, data) => {
   });
 };
 
-// Deactivate a category without deleting its subcategories or products.
+// --------------------------------------------------
+// DEACTIVATE CATEGORY
+// --------------------------------------------------
+
 export const deactivateCategory = async (id) => {
   return runTransaction(async (tx) => {
     await categoryRepository.lockCategory(id, tx);
@@ -113,7 +165,10 @@ export const deactivateCategory = async (id) => {
   });
 };
 
-// Reactivate a category.
+// --------------------------------------------------
+// ACTIVATE CATEGORY
+// --------------------------------------------------
+
 export const activateCategory = async (id) => {
   return runTransaction(async (tx) => {
     await categoryRepository.lockCategory(id, tx);
@@ -136,24 +191,19 @@ export const activateCategory = async (id) => {
   });
 };
 
-// Permanently delete a category only when it has no subcategories.
+// --------------------------------------------------
+// SOFT DELETE CATEGORY
+// --------------------------------------------------
+
+/**
+ * Categories are not permanently deleted.
+ *
+ * Deactivation preserves:
+ * - Existing products
+ * - Subcategories
+ * - Inventory relationships
+ * - Historical reporting references
+ */
 export const deleteCategory = async (id) => {
-  return runTransaction(async (tx) => {
-    await categoryRepository.lockCategory(id, tx);
-
-    const category = await categoryRepository.findById(id, tx);
-
-    if (!category) {
-      throw new AppError("Category not found.", 404);
-    }
-
-    if (category._count.subcategories > 0) {
-      throw new AppError(
-        "Cannot delete a category that contains subcategories.",
-        409
-      );
-    }
-
-    return categoryRepository.deleteById(id, tx);
-  });
+  return deactivateCategory(id);
 };

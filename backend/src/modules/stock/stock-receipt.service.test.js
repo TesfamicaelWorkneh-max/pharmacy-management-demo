@@ -30,10 +30,36 @@ const generateReceiptNumber = () => {
     .toUpperCase()}`;
 };
 
+const generateBatchNumber = () => {
+  return `SERVICE-TEST-BATCH-${randomBytes(5)
+    .toString("hex")
+    .toUpperCase()}`;
+};
+
+const createTestSupplier = async () => {
+  return prisma.supplier.create({
+    data: {
+      name: `Service Integration Test Supplier ${randomBytes(5)
+        .toString("hex")
+        .toUpperCase()}`,
+      isActive: true,
+    },
+  });
+};
+
 // Remove all records created by a test receipt.
 // Child records must be deleted before their parents.
 const cleanupReceipt = async (receiptId) => {
   if (!receiptId) return;
+
+  const receipt = await prisma.stockReceipt.findUnique({
+    where: {
+      id: receiptId,
+    },
+    select: {
+      supplierId: true,
+    },
+  });
 
   const receiptItems = await prisma.stockReceiptItem.findMany({
     where: {
@@ -89,6 +115,7 @@ const cleanupReceipt = async (receiptId) => {
       });
     }
 
+    // Delete receipt-item unit prices before receipt items.
     await prisma.stockReceiptItemUnitPrice.deleteMany({
       where: {
         receiptItemId: {
@@ -111,43 +138,73 @@ const cleanupReceipt = async (receiptId) => {
       id: receiptId,
     },
   });
+
+  // Test suppliers are unique to their receipt.
+  // Never delete a supplier that still has receipts.
+  if (receipt?.supplierId) {
+    await prisma.supplier.deleteMany({
+      where: {
+        id: receipt.supplierId,
+        stockReceipts: {
+          none: {},
+        },
+      },
+    });
+  }
 };
 
 // Create a standard receipt using the actual service.
 const createTestReceipt = async ({
-  receiptNumber = generateReceiptNumber(),
   receivedAt = new Date(),
   expiryDate = null,
 } = {}) => {
-  return stockReceiptService.createStockReceipt(
-    {
-      supplierName: "Service Integration Test Supplier",
-      supplierInvoiceNumber: `INV-${randomBytes(4)
-        .toString("hex")
-        .toUpperCase()}`,
-      receivedAt,
+  const supplier = await createTestSupplier();
 
-      items: [
-        {
-          productId: PRODUCT_ID,
-          batchNumber: "SERVICE-TEST-BATCH",
-          purchaseUnitId: PURCHASE_UNIT_ID,
-          receivedQuantity: "2.000",
-          purchasePricePerPurchaseUnit: "100.00",
-          expiryDate,
-          notes: "Stock receipt service integration test",
+  try {
+    return await stockReceiptService.createStockReceipt(
+      {
+        supplierId: supplier.id,
 
-          unitPrices: [
-            {
-              productUnitId: BASE_UNIT_ID,
-              sellingPrice: "2.50",
-            },
-          ],
+        supplierInvoiceNumber: `INV-${randomBytes(4)
+          .toString("hex")
+          .toUpperCase()}`,
+
+        receivedAt,
+
+        items: [
+          {
+            productId: PRODUCT_ID,
+            batchNumber: generateBatchNumber(),
+            purchaseUnitId: PURCHASE_UNIT_ID,
+            receivedQuantity: "2.000",
+            purchasePricePerPurchaseUnit: "100.00",
+            expiryDate,
+            notes: "Stock receipt service integration test",
+
+            unitPrices: [
+              {
+                productUnitId: BASE_UNIT_ID,
+                sellingPrice: "2.50",
+              },
+            ],
+          },
+        ],
+      },
+      MANAGER_ID
+    );
+  } catch (error) {
+    // Receipt creation failed, so remove the unused supplier.
+    await prisma.supplier.deleteMany({
+      where: {
+        id: supplier.id,
+        stockReceipts: {
+          none: {},
         },
-      ],
-    },
-    MANAGER_ID
-  );
+      },
+    });
+
+    throw error;
+  }
 };
 
 // --------------------------------------------------
@@ -227,11 +284,17 @@ test(
       assert.equal(Number(batch.sellingPrice), 2.5);
 
       assert.equal(batch.productId, PRODUCT_ID);
+
       assert.equal(
         batch.stockReceiptItemId,
         postedItem.id
       );
-      assert.equal(batch.batchNumber, "SERVICE-TEST-BATCH");
+
+      assert.match(
+        batch.batchNumber,
+        /^SERVICE-TEST-BATCH-[A-F0-9]{10}$/
+      );
+
       assert.equal(batch.status, "ACTIVE");
 
       assert.equal(batch.unitPrices.length, 1);
@@ -461,6 +524,7 @@ test("prevents modification of a posted stock receipt", async () => {
     });
 
     assert.equal(savedReceipt.status, "POSTED");
+
     assert.equal(
       savedReceipt.supplierName,
       receipt.supplierName
@@ -552,6 +616,7 @@ test(
       });
 
       assert.equal(movements.length, 1);
+
       assert.equal(
         movements[0].movementType,
         "STOCK_RECEIVED"
@@ -582,6 +647,7 @@ test(
   "rolls back all inventory batches when one item in a multi-item receipt fails",
   async () => {
     let receiptId;
+    let supplier;
 
     const receivedAt = new Date(
       "2025-01-01T00:00:00.000Z"
@@ -596,19 +662,25 @@ test(
     );
 
     try {
+      supplier = await createTestSupplier();
+
       const createdReceipt =
         await stockReceiptService.createStockReceipt(
           {
-            supplierName: "Multi-item Rollback Test Supplier",
+            supplierId: supplier.id,
+
             supplierInvoiceNumber: `INV-${randomBytes(4)
               .toString("hex")
               .toUpperCase()}`,
+
             receivedAt,
 
             items: [
               {
                 productId: PRODUCT_ID,
-                batchNumber: "ROLLBACK-VALID-BATCH",
+                batchNumber: `ROLLBACK-VALID-${randomBytes(4)
+                  .toString("hex")
+                  .toUpperCase()}`,
                 purchaseUnitId: PURCHASE_UNIT_ID,
                 receivedQuantity: "2.000",
                 purchasePricePerPurchaseUnit: "100.00",
@@ -624,7 +696,9 @@ test(
               },
               {
                 productId: PRODUCT_ID,
-                batchNumber: "ROLLBACK-EXPIRED-BATCH",
+                batchNumber: `ROLLBACK-EXPIRED-${randomBytes(4)
+                  .toString("hex")
+                  .toUpperCase()}`,
                 purchaseUnitId: PURCHASE_UNIT_ID,
                 receivedQuantity: "3.000",
                 purchasePricePerPurchaseUnit: "150.00",
@@ -708,12 +782,12 @@ test(
 
       assert.equal(
         savedReceipt.items[0].batchNumber,
-        "ROLLBACK-VALID-BATCH"
+        createdReceipt.items[0].batchNumber
       );
 
       assert.equal(
         savedReceipt.items[1].batchNumber,
-        "ROLLBACK-EXPIRED-BATCH"
+        createdReceipt.items[1].batchNumber
       );
 
       console.log(
@@ -736,7 +810,18 @@ test(
         "Receipt remained DRAFT with both original items intact."
       );
     } finally {
-      await cleanupReceipt(receiptId);
+      if (receiptId) {
+        await cleanupReceipt(receiptId);
+      } else if (supplier) {
+        await prisma.supplier.deleteMany({
+          where: {
+            id: supplier.id,
+            stockReceipts: {
+              none: {},
+            },
+          },
+        });
+      }
     }
   }
 );

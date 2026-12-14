@@ -1,6 +1,6 @@
 import * as brandService from "./brand.service.js";
 
-// Create a brand.
+
 export const createBrand = async (req, res, next) => {
   try {
     const brand = await brandService.createBrand(req.body);
@@ -70,6 +70,34 @@ export const deleteBrand = async (req, res, next) => {
     res.status(204).json({
       status: "success",
       data: null,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deactivateBrand = async (req, res, next) => {
+  try {
+    const brand = await brandService.deactivateBrand(req.params.id);
+
+    return res.status(200).json({
+      status: "success",
+      message: "Brand deactivated successfully.",
+      data: { brand },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const activateBrand = async (req, res, next) => {
+  try {
+    const brand = await brandService.activateBrand(req.params.id);
+
+    return res.status(200).json({
+      status: "success",
+      message: "Brand activated successfully.",
+      data: { brand },
     });
   } catch (error) {
     next(error);

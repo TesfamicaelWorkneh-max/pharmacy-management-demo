@@ -1,226 +1,87 @@
 
 import { prisma } from "../../config/database.js";
 
-/**
- * Returns inventory data for all products.
- *
- * Includes:
- * - Product information
- * - Reorder level
- * - Product units
- * - Inventory batches
- *
- * Business calculations are handled by the service layer.
- */
-export const findAllInventoryProducts = async (db = prisma) => {
-  return db.product.findMany({
+// --------------------------------------------------
+// SHARED PRODUCT INVENTORY SELECT
+// --------------------------------------------------
+
+const inventoryProductSelect = {
+  id: true,
+  name: true,
+  sku: true,
+  reorderLevel: true,
+  isActive: true,
+
+  medicineDetails: {
+    select: {
+      genericName: true,
+      strength: true,
+      dosageForm: true,
+      requiresPrescription: true,
+    },
+  },
+
+  cosmeticDetails: {
+    select: {
+      productType: true,
+      skinType: true,
+      hairType: true,
+      ingredients: true,
+      shade: true,
+      netContent: true,
+      netContentUnit: true,
+    },
+  },
+
+  category: {
+    select: {
+      id: true,
+      name: true,
+      productProfile: true,
+    },
+  },
+
+  subcategory: {
+    select: {
+      id: true,
+      name: true,
+      category: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+  },
+
+  brand: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+
+  units: {
     orderBy: {
-      name: "asc",
+      conversionToBaseUnit: "asc",
     },
-
     select: {
       id: true,
       name: true,
-      genericName: true,
-      strength: true,
-      dosageForm: true,
-      sku: true,
-      reorderLevel: true,
+      abbreviation: true,
+      conversionToBaseUnit: true,
+      isBaseUnit: true,
+      isSellable: true,
+      isPurchasable: true,
       isActive: true,
-
-      subcategory: {
-        select: {
-          id: true,
-          name: true,
-
-          category: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
-      },
-
-      brand: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-
-      units: {
-        orderBy: {
-          conversionToBaseUnit: "asc",
-        },
-
-        select: {
-          id: true,
-          name: true,
-          abbreviation: true,
-          conversionToBaseUnit: true,
-          isBaseUnit: true,
-          isSellable: true,
-          isPurchasable: true,
-          isActive: true,
-        },
-      },
-
-      batches: {
-        orderBy: [
-          {
-            expiryDate: "asc",
-          },
-          {
-            receivedAt: "asc",
-          },
-        ],
-
-        select: {
-          id: true,
-          productId: true,
-          batchNumber: true,
-          status: true,
-          purchasePrice: true,
-          sellingPrice: true,
-          quantityReceived: true,
-          remainingQuantity: true,
-          expiryDate: true,
-          receivedAt: true,
-
-          unitPrices: {
-            select: {
-              id: true,
-              productUnitId: true,
-              sellingPrice: true,
-            },
-          },
-        },
-      },
     },
-  });
-};
+  },
 
-/**
- * Returns one product with its inventory batches.
- *
- * Returns null when the product does not exist.
- */
-export const findInventoryProductById = async (
-  productId,
-  db = prisma,
-) => {
-  return db.product.findUnique({
-    where: {
-      id: productId,
-    },
-
-    select: {
-      id: true,
-      name: true,
-      genericName: true,
-      strength: true,
-      dosageForm: true,
-      sku: true,
-      reorderLevel: true,
-      isActive: true,
-
-      subcategory: {
-        select: {
-          id: true,
-          name: true,
-
-          category: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
-      },
-
-      brand: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-
-      units: {
-        orderBy: {
-          conversionToBaseUnit: "asc",
-        },
-
-        select: {
-          id: true,
-          name: true,
-          abbreviation: true,
-          conversionToBaseUnit: true,
-          isBaseUnit: true,
-          isSellable: true,
-          isPurchasable: true,
-          isActive: true,
-        },
-      },
-
-      batches: {
-        orderBy: [
-          {
-            expiryDate: "asc",
-          },
-          {
-            receivedAt: "asc",
-          },
-        ],
-
-        select: {
-          id: true,
-          productId: true,
-          batchNumber: true,
-          status: true,
-          purchasePrice: true,
-          sellingPrice: true,
-          quantityReceived: true,
-          remainingQuantity: true,
-          expiryDate: true,
-          receivedAt: true,
-
-          unitPrices: {
-            select: {
-              id: true,
-              productUnitId: true,
-              sellingPrice: true,
-            },
-          },
-        },
-      },
-    },
-  });
-};
-
-/**
- * Returns batches for one product.
- *
- * Useful when only batch records are needed.
- */
-export const findInventoryBatchesByProductId = async (
-  productId,
-  db = prisma,
-) => {
-  return db.productBatch.findMany({
-    where: {
-      productId,
-    },
-
+  batches: {
     orderBy: [
-      {
-        expiryDate: "asc",
-      },
-      {
-        receivedAt: "asc",
-      },
+      { expiryDate: "asc" },
+      { receivedAt: "asc" },
     ],
-
     select: {
       id: true,
       productId: true,
@@ -232,7 +93,59 @@ export const findInventoryBatchesByProductId = async (
       remainingQuantity: true,
       expiryDate: true,
       receivedAt: true,
+      unitPrices: {
+        select: {
+          id: true,
+          productUnitId: true,
+          sellingPrice: true,
+        },
+      },
+    },
+  },
+};
 
+// --------------------------------------------------
+// PRODUCT INVENTORY
+// --------------------------------------------------
+
+export const findAllInventoryProducts = async (db = prisma) => {
+  return db.product.findMany({
+    orderBy: { name: "asc" },
+    select: inventoryProductSelect,
+  });
+};
+
+export const findInventoryProductById = async (
+  productId,
+  db = prisma,
+) => {
+  return db.product.findUnique({
+    where: { id: productId },
+    select: inventoryProductSelect,
+  });
+};
+
+export const findInventoryBatchesByProductId = async (
+  productId,
+  db = prisma,
+) => {
+  return db.productBatch.findMany({
+    where: { productId },
+    orderBy: [
+      { expiryDate: "asc" },
+      { receivedAt: "asc" },
+    ],
+    select: {
+      id: true,
+      productId: true,
+      batchNumber: true,
+      status: true,
+      purchasePrice: true,
+      sellingPrice: true,
+      quantityReceived: true,
+      remainingQuantity: true,
+      expiryDate: true,
+      receivedAt: true,
       unitPrices: {
         select: {
           id: true,
@@ -242,4 +155,200 @@ export const findInventoryBatchesByProductId = async (
       },
     },
   });
+};
+
+// --------------------------------------------------
+// STOCK MOVEMENTS
+// --------------------------------------------------
+
+const movementInclude = {
+  product: {
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+    },
+  },
+
+  productBatch: {
+    select: {
+      id: true,
+      batchNumber: true,
+      status: true,
+      expiryDate: true,
+    },
+  },
+
+  createdBy: {
+    select: {
+      id: true,
+      username: true,
+    },
+  },
+};
+
+export const findAllStockMovements = async (db = prisma) => {
+  return db.stockMovement.findMany({
+    orderBy: [
+      { occurredAt: "desc" },
+      { createdAt: "desc" },
+    ],
+    include: movementInclude,
+  });
+};
+
+export const findStockMovements = async (
+  { where, skip, take },
+  db = prisma,
+) => {
+  const [movements, total] = await Promise.all([
+    db.stockMovement.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [
+        { occurredAt: "desc" },
+        { createdAt: "desc" },
+      ],
+      include: movementInclude,
+    }),
+
+    db.stockMovement.count({ where }),
+  ]);
+
+  return { movements, total };
+};
+
+export const groupStockMovementsByType = async (
+  where = {},
+  db = prisma,
+) => {
+  return db.stockMovement.groupBy({
+    by: ["movementType"],
+    where,
+    _count: { _all: true },
+    _sum: {
+      quantityDelta: true,
+    },
+  });
+};
+
+// --------------------------------------------------
+// STOCK ADJUSTMENTS
+// --------------------------------------------------
+
+export const findStockAdjustments = async (
+  { where, skip, take },
+  db = prisma,
+) => {
+  const [adjustments, total] = await Promise.all([
+    db.stockAdjustment.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [
+        { createdAt: "desc" },
+        { updatedAt: "desc" },
+      ],
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            username: true,
+          },
+        },
+        postedBy: {
+          select: {
+            id: true,
+            username: true,
+          },
+        },
+        items: {
+          orderBy: { createdAt: "asc" },
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                sku: true,
+              },
+            },
+            productBatch: {
+              select: {
+                id: true,
+                batchNumber: true,
+                status: true,
+                purchasePrice: true,
+                expiryDate: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+
+    db.stockAdjustment.count({ where }),
+  ]);
+
+  return { adjustments, total };
+};
+
+// --------------------------------------------------
+// STOCK WRITE-OFFS
+// --------------------------------------------------
+
+export const findStockWriteOffs = async (
+  { where, skip, take },
+  db = prisma,
+) => {
+  const [writeOffs, total] = await Promise.all([
+    db.stockWriteOff.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [
+        { createdAt: "desc" },
+        { updatedAt: "desc" },
+      ],
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            username: true,
+          },
+        },
+        postedBy: {
+          select: {
+            id: true,
+            username: true,
+          },
+        },
+        items: {
+          orderBy: { createdAt: "asc" },
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                sku: true,
+              },
+            },
+            productBatch: {
+              select: {
+                id: true,
+                batchNumber: true,
+                status: true,
+                purchasePrice: true,
+                expiryDate: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+
+    db.stockWriteOff.count({ where }),
+  ]);
+
+  return { writeOffs, total };
 };

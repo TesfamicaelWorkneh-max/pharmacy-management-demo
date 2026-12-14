@@ -2,7 +2,7 @@ import { app } from "./app.js";
 import { prisma} from "./config/database.js";
 import dotenv from "dotenv";
 dotenv.config();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 5000;
 let server;
 let isShuttingDown = false;
 const gracefulShutdown = async (signal) => {
@@ -23,14 +23,11 @@ const gracefulShutdown = async (signal) => {
 };
 try {
   await prisma.$connect();
-
   server = app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
   });
-
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
-
 } catch (error) {
   console.error("Server startup failed:", error);
   await prisma.$disconnect().catch(() => {});

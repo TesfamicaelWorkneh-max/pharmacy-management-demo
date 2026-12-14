@@ -37,15 +37,51 @@ export const lockProduct = async (productId, db) => {
 };
 
 // --------------------------------------------------
+// SUPPLIER QUERIES
+// --------------------------------------------------
+
+export const findSupplierById = async (supplierId, db = prisma) => {
+  return db.supplier.findUnique({
+    where: {
+      id: supplierId,
+    },
+    select: {
+      id: true,
+      name: true,
+      isActive: true,
+    },
+  });
+};
+
+// --------------------------------------------------
 // STOCK RECEIPT QUERIES
 // --------------------------------------------------
 
-export const findStockReceiptById = async (receiptId, db = prisma) => {
+export const findStockReceiptById = async (
+  receiptId,
+  db = prisma
+) => {
   return db.stockReceipt.findUnique({
     where: {
       id: receiptId,
     },
     include: {
+      supplier: true,
+
+      payments: {
+        include: {
+          recordedBy: {
+            select: {
+              id: true,
+              username: true,
+            },
+          },
+        },
+        orderBy: {
+          paidAt: "desc",
+        },
+      },
+
       items: {
         include: {
           purchaseUnit: true,
@@ -57,12 +93,14 @@ export const findStockReceiptById = async (receiptId, db = prisma) => {
           productBatch: true,
         },
       },
+
       createdBy: {
         select: {
           id: true,
           username: true,
         },
       },
+
       postedBy: {
         select: {
           id: true,
@@ -85,6 +123,16 @@ export const findStockReceiptForUpdate = async (
       id: true,
       status: true,
       receivedAt: true,
+
+      supplierId: true,
+      supplierName: true,
+       receiptNumber: true,
+      productPurchaseTotal: true,
+      vatAmount: true,
+      transportationCost: true,
+      otherCharges: true,
+      discountAmount: true,
+      invoiceTotal: true,
     },
   });
 };
@@ -170,17 +218,34 @@ export const findAllStockReceipts = async (options = {}) => {
     take,
     orderBy,
     include: {
+      supplier: true,
+
+      payments: {
+        select: {
+          id: true,
+          amount: true,
+          method: true,
+          paidAt: true,
+        },
+        orderBy: {
+          paidAt: "desc",
+        },
+      },
+
       _count: {
         select: {
           items: true,
+          payments: true,
         },
       },
+
       createdBy: {
         select: {
           id: true,
           username: true,
         },
       },
+
       postedBy: {
         select: {
           id: true,
@@ -198,20 +263,38 @@ export const findAllStockReceipts = async (options = {}) => {
 export const createStockReceipt = async (receiptData, db) => {
   const {
     receiptNumber,
+    supplierId,
     supplierName,
     supplierInvoiceNumber,
     receivedAt,
     createdById,
+    productPurchaseTotal,
+    vatAmount,
+    transportationCost,
+    otherCharges,
+    discountAmount,
+    invoiceTotal,
     items,
   } = receiptData;
 
   return db.stockReceipt.create({
     data: {
       receiptNumber,
+
+      supplierId,
       supplierName,
+
       supplierInvoiceNumber,
       receivedAt,
       createdById,
+
+      productPurchaseTotal,
+      vatAmount,
+      transportationCost,
+      otherCharges,
+      discountAmount,
+      invoiceTotal,
+
       items: {
         create: items.map((item) => ({
           productId: item.productId,
@@ -223,9 +306,11 @@ export const createStockReceipt = async (receiptData, db) => {
             item.purchasePricePerPurchaseUnit,
           expiryDate: item.expiryDate,
           notes: item.notes,
+
           unitPrices: {
             create: item.unitPrices.map((unitPrice) => ({
               sellingPrice: unitPrice.sellingPrice,
+
               productUnit: {
                 connect: {
                   id_productId: {
@@ -252,9 +337,16 @@ export const updateDraftStockReceipt = async (
   db
 ) => {
   const {
+    supplierId,
     supplierName,
     supplierInvoiceNumber,
     receivedAt,
+    productPurchaseTotal,
+    vatAmount,
+    transportationCost,
+    otherCharges,
+    discountAmount,
+    invoiceTotal,
     items,
   } = receiptData;
 
@@ -280,7 +372,12 @@ export const updateDraftStockReceipt = async (
     where: {
       id: receiptId,
     },
+
     data: {
+      ...(supplierId !== undefined && {
+        supplierId,
+      }),
+
       ...(supplierName !== undefined && {
         supplierName,
       }),
@@ -292,6 +389,13 @@ export const updateDraftStockReceipt = async (
       ...(receivedAt !== undefined && {
         receivedAt,
       }),
+
+      productPurchaseTotal,
+      vatAmount,
+      transportationCost,
+      otherCharges,
+      discountAmount,
+      invoiceTotal,
 
       ...(items !== undefined && {
         items: {
@@ -371,7 +475,10 @@ export const findProductStatusById = async (
   });
 };
 
-export const findProductUnitById = async (unitId, db = prisma) => {
+export const findProductUnitById = async (
+  unitId,
+  db = prisma
+) => {
   return db.productUnit.findUnique({
     where: {
       id: unitId,
@@ -379,7 +486,10 @@ export const findProductUnitById = async (unitId, db = prisma) => {
   });
 };
 
-export const findProductUnits = async (productId, db = prisma) => {
+export const findProductUnits = async (
+  productId,
+  db = prisma
+) => {
   return db.productUnit.findMany({
     where: {
       productId,
@@ -402,6 +512,84 @@ export const findBaseProductUnit = async (
   });
 };
 
+ // --------------------------------------------------
+ // SUPPLIER PAYMENTS
+ // --------------------------------------------------
+
+export const createSupplierPayment = async (
+  paymentData,
+  db
+) => {
+  return db.supplierPayment.create({
+    data: {
+      receiptId: paymentData.receiptId,
+      amount: paymentData.amount,
+      method: paymentData.method,
+      referenceNumber: paymentData.referenceNumber,
+      notes: paymentData.notes,
+      paidAt: paymentData.paidAt,
+      recordedById: paymentData.recordedById,
+    },
+    include: {
+      recordedBy: {
+        select: {
+          id: true,
+          username: true,
+        },
+      },
+    },
+  });
+};
+
+export const findSupplierPaymentsByReceiptId = async (
+  receiptId,
+  db = prisma
+) => {
+  return db.supplierPayment.findMany({
+    where: {
+      receiptId,
+    },
+    include: {
+      recordedBy: {
+        select: {
+          id: true,
+          username: true,
+        },
+      },
+    },
+    orderBy: [
+      {
+        paidAt: "desc",
+      },
+      {
+        createdAt: "desc",
+      },
+    ],
+  });
+};
+
+export const getSupplierPaymentTotals = async (
+  receiptId,
+  db = prisma
+) => {
+  const result = await db.supplierPayment.aggregate({
+    where: {
+      receiptId,
+    },
+    _sum: {
+      amount: true,
+    },
+    _count: {
+      _all: true,
+    },
+  });
+
+  return {
+    paidAmount: result._sum.amount ?? 0,
+    paymentCount: result._count._all,
+  };
+};
+
 // --------------------------------------------------
 // POST RECEIPT
 // --------------------------------------------------
@@ -416,6 +604,7 @@ export const markStockReceiptAsPosted = async (
     where: {
       id: receiptId,
     },
+
     data: {
       status: "POSTED",
       postedById,
@@ -464,7 +653,10 @@ export const createProductBatch = async (batchData, db) => {
 // STOCK MOVEMENT LEDGER
 // --------------------------------------------------
 
-export const createStockMovement = async (movementData, db) => {
+export const createStockMovement = async (
+  movementData,
+  db
+) => {
   return db.stockMovement.create({
     data: {
       productId: movementData.productId,

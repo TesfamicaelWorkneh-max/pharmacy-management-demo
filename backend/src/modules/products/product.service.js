@@ -10,6 +10,16 @@ import AppError from "../../utils/appError.js";
 // TRANSACTION RETRY
 // --------------------------------------------------
 
+const isSerializationConflict = (error) => {
+  return (
+    error.code === "P2034" ||
+    error.code === "40001" ||
+    error.meta?.code === "40001" ||
+    error.message?.includes("could not serialize access") ||
+    error.message?.includes("TransactionWriteConflict")
+  );
+};
+
 const runTransactionWithRetry = async (callback) => {
   const maxAttempts = 3;
 
@@ -17,7 +27,7 @@ const runTransactionWithRetry = async (callback) => {
     try {
       return await productRepository.runTransaction(callback);
     } catch (error) {
-      if (error.code !== "P2034" || attempt === maxAttempts) {
+      if (!isSerializationConflict(error) || attempt === maxAttempts) {
         throw error;
       }
     }
@@ -25,12 +35,53 @@ const runTransactionWithRetry = async (callback) => {
 };
 
 // --------------------------------------------------
-// RELATIONSHIP VALIDATION AND LOCKING
-// Lock order: Category -> Subcategory -> Brand -> Product
+// LOCKING HELPERS
+// Lock order:
+// Category -> Subcategory -> Brand -> Product
 // --------------------------------------------------
 
-const lockAndValidateSubcategory = async (subcategoryId, tx) => {
-  // Read the parent category ID so we know which category to lock.
+const lockCategories = async (categoryIds, tx) => {
+  const uniqueIds = [...new Set(categoryIds.filter(Boolean))].sort();
+
+  for (const categoryId of uniqueIds) {
+    await categoryRepository.lockCategory(categoryId, tx);
+  }
+};
+
+const lockAndValidateCategory = async (categoryId, tx) => {
+  if (!categoryId) {
+    throw new AppError("Category is required.", 400);
+  }
+
+  await categoryRepository.lockCategory(categoryId, tx);
+
+  const category =
+    await productRepository.findCategoryById(categoryId, tx);
+
+  if (!category) {
+    throw new AppError("Category not found.", 404);
+  }
+
+  if (!category.isActive) {
+    throw new AppError(
+      "Cannot assign an inactive category to a product.",
+      409
+    );
+  }
+
+  return category;
+};
+
+const lockAndValidateSubcategory = async (
+  subcategoryId,
+  expectedCategoryId,
+  tx
+) => {
+  if (subcategoryId === undefined || subcategoryId === null) {
+    return null;
+  }
+
+  // Read first to determine which category must be locked.
   const initialSubcategory =
     await productRepository.findSubcategoryById(subcategoryId, tx);
 
@@ -38,16 +89,25 @@ const lockAndValidateSubcategory = async (subcategoryId, tx) => {
     throw new AppError("Subcategory not found.", 404);
   }
 
-  // Lock the category first.
+  if (initialSubcategory.categoryId !== expectedCategoryId) {
+    throw new AppError(
+      "The selected subcategory does not belong to the selected category.",
+      400
+    );
+  }
+
+  // Category must be locked before its subcategory.
   await categoryRepository.lockCategory(
     initialSubcategory.categoryId,
     tx
   );
 
-  // Then lock the subcategory.
-  await subcategoryRepository.lockSubcategory(subcategoryId, tx);
+  await subcategoryRepository.lockSubcategory(
+    subcategoryId,
+    tx
+  );
 
-  // Read again after acquiring both locks.
+  // Read again after acquiring locks.
   const subcategory =
     await productRepository.findSubcategoryById(subcategoryId, tx);
 
@@ -55,11 +115,17 @@ const lockAndValidateSubcategory = async (subcategoryId, tx) => {
     throw new AppError("Subcategory not found.", 404);
   }
 
-  // Its parent must not have changed while we were acquiring locks.
   if (subcategory.categoryId !== initialSubcategory.categoryId) {
     throw new AppError(
       "The subcategory was changed concurrently. Please try again.",
       409
+    );
+  }
+
+  if (subcategory.categoryId !== expectedCategoryId) {
+    throw new AppError(
+      "The selected subcategory does not belong to the selected category.",
+      400
     );
   }
 
@@ -87,7 +153,8 @@ const lockAndValidateBrand = async (brandId, tx) => {
 
   await brandRepository.lockBrand(brandId, tx);
 
-  const brand = await productRepository.findBrandById(brandId, tx);
+  const brand =
+    await productRepository.findBrandById(brandId, tx);
 
   if (!brand) {
     throw new AppError("Brand not found.", 404);
@@ -101,6 +168,74 @@ const lockAndValidateBrand = async (brandId, tx) => {
   }
 
   return brand;
+};
+
+// --------------------------------------------------
+// PRODUCT PROFILE VALIDATION
+// --------------------------------------------------
+
+const validateDetailsForProfile = (
+  productProfile,
+  medicineDetails,
+  cosmeticDetails
+) => {
+  switch (productProfile) {
+    case "MEDICINE": {
+      if (cosmeticDetails !== undefined) {
+        throw new AppError(
+          "Cosmetic details cannot be supplied for a medicine category.",
+          400
+        );
+      }
+
+      if (medicineDetails === undefined) {
+        throw new AppError(
+          "Medicine details are required for this category.",
+          400
+        );
+      }
+
+      break;
+    }
+
+    case "COSMETIC": {
+      if (medicineDetails !== undefined) {
+        throw new AppError(
+          "Medicine details cannot be supplied for a cosmetic category.",
+          400
+        );
+      }
+
+      if (cosmeticDetails === undefined) {
+        throw new AppError(
+          "Cosmetic details are required for this category.",
+          400
+        );
+      }
+
+      break;
+    }
+
+    case "GENERAL": {
+      if (
+        medicineDetails !== undefined ||
+        cosmeticDetails !== undefined
+      ) {
+        throw new AppError(
+          "General products cannot contain medicine or cosmetic details.",
+          400
+        );
+      }
+
+      break;
+    }
+
+    default:
+      throw new AppError(
+        "The selected category has an unsupported product profile.",
+        500
+      );
+  }
 };
 
 // --------------------------------------------------
@@ -150,27 +285,80 @@ const validateUniqueUnitBarcodes = async (units, db) => {
 };
 
 // --------------------------------------------------
-// PRODUCT OPERATIONS
+// CREATE PRODUCT
 // --------------------------------------------------
 
 export const createProduct = async (productData) => {
   return runTransactionWithRetry(async (tx) => {
-    // Lock and validate all referenced records before creating.
-    await lockAndValidateSubcategory(productData.subcategoryId, tx);
+    // 1. Lock and validate the category.
+    const category = await lockAndValidateCategory(
+      productData.categoryId,
+      tx
+    );
 
+    // 2. Validate the optional subcategory.
+    if (productData.subcategoryId !== undefined) {
+      await lockAndValidateSubcategory(
+        productData.subcategoryId,
+        category.id,
+        tx
+      );
+    }
+
+    // 3. Validate profile-specific details.
+    validateDetailsForProfile(
+      category.productProfile,
+      productData.medicineDetails,
+      productData.cosmeticDetails
+    );
+
+    // 4. Validate brand.
     await lockAndValidateBrand(productData.brandId, tx);
 
+    // 5. Validate unique values.
     await validateUniqueSku(productData.sku, null, tx);
 
-    await validateUniqueUnitBarcodes(productData.units, tx);
+    await validateUniqueUnitBarcodes(
+      productData.units,
+      tx
+    );
 
+    // 6. Create product, profile details and units atomically.
     return productRepository.createProduct(productData, tx);
   });
 };
 
-export const getAllProducts = async () => {
-  return productRepository.findAllProducts();
+// --------------------------------------------------
+// GET PRODUCTS
+// --------------------------------------------------
+
+export const getAllProducts = async (query) => {
+  const {
+    page = 1,
+    limit = 20,
+    ...filters
+  } = query ?? {};
+
+  const result = await productRepository.findAllProducts({
+    ...filters,
+    page,
+    limit,
+  });
+
+  return {
+    products: result.products,
+    pagination: {
+      page,
+      limit,
+      total: result.total,
+      totalPages: Math.ceil(result.total / limit),
+    },
+  };
 };
+
+// --------------------------------------------------
+// GET PRODUCT BY ID
+// --------------------------------------------------
 
 export const getProductById = async (id) => {
   const product = await productRepository.findProductById(id);
@@ -182,14 +370,84 @@ export const getProductById = async (id) => {
   return product;
 };
 
+// --------------------------------------------------
+// UPDATE PRODUCT
+// --------------------------------------------------
+
 export const updateProduct = async (id, productData) => {
   return runTransactionWithRetry(async (tx) => {
-    // Validate and lock a new subcategory if one was supplied.
-    if (productData.subcategoryId !== undefined) {
-      await lockAndValidateSubcategory(productData.subcategoryId, tx);
+    // Initial read determines the current relationships.
+    const initialProduct =
+      await productRepository.findProductById(id, tx);
+
+    if (!initialProduct) {
+      throw new AppError("Product not found.", 404);
     }
 
-    // Validate and lock a new brand if one was supplied.
+    const targetCategoryId =
+      productData.categoryId ?? initialProduct.categoryId;
+
+    // Lock both old and new categories in deterministic order.
+    await lockCategories(
+      [initialProduct.categoryId, targetCategoryId],
+      tx
+    );
+
+    // Read the target category after locking.
+    const targetCategory =
+      await productRepository.findCategoryById(
+        targetCategoryId,
+        tx
+      );
+
+    if (!targetCategory) {
+      throw new AppError("Category not found.", 404);
+    }
+
+    const categoryChanged =
+      targetCategoryId !== initialProduct.categoryId;
+
+    if (categoryChanged && !targetCategory.isActive) {
+      throw new AppError(
+        "Cannot move a product to an inactive category.",
+        409
+      );
+    }
+
+    // Do not allow incompatible detail records.
+    if (
+      targetCategory.productProfile !==
+      initialProduct.category.productProfile
+    ) {
+      throw new AppError(
+        "A product cannot be moved to a category with a different product profile. Create a separate product instead.",
+        409
+      );
+    }
+
+    // Resolve the target subcategory.
+    let targetSubcategoryId;
+
+    if (productData.subcategoryId !== undefined) {
+      targetSubcategoryId = productData.subcategoryId;
+    } else if (categoryChanged) {
+      // A previous subcategory may belong to the old category.
+      // Clear it unless the caller explicitly supplies a new one.
+      targetSubcategoryId = null;
+    }
+
+    // Validate a supplied target subcategory.
+    if (
+      targetSubcategoryId !== undefined &&
+      targetSubcategoryId !== null
+    ) {
+      await lockAndValidateSubcategory(
+        targetSubcategoryId,
+        targetCategoryId,
+        tx
+      );
+    }
+    // Validate brand if it is being changed.
     if (
       productData.brandId !== undefined &&
       productData.brandId !== null
@@ -200,6 +458,7 @@ export const updateProduct = async (id, productData) => {
     // Lock the product after relationship locks.
     await productRepository.lockProduct(id, tx);
 
+    // Re-read after acquiring locks.
     const existingProduct =
       await productRepository.findProductById(id, tx);
 
@@ -207,9 +466,64 @@ export const updateProduct = async (id, productData) => {
       throw new AppError("Product not found.", 404);
     }
 
+    // Detect concurrent changes to product relationships.
+    if (
+      existingProduct.categoryId !==
+        initialProduct.categoryId ||
+      existingProduct.subcategoryId !==
+        initialProduct.subcategoryId
+    ) {
+      throw new AppError(
+        "The product's category or subcategory changed concurrently. Please try again.",
+        409
+      );
+    }
+
+    // Validate the requested details against the actual profile.
+    if (targetCategory.productProfile === "MEDICINE") {
+      if (productData.cosmeticDetails !== undefined) {
+        throw new AppError(
+          "Cosmetic details cannot be supplied for a medicine category.",
+          400
+        );
+      }
+    } else if (targetCategory.productProfile === "COSMETIC") {
+      if (productData.medicineDetails !== undefined) {
+        throw new AppError(
+          "Medicine details cannot be supplied for a cosmetic category.",
+          400
+        );
+      }
+    } else if (
+      productData.medicineDetails !== undefined ||
+      productData.cosmeticDetails !== undefined
+    ) {
+      throw new AppError(
+        "General products cannot contain medicine or cosmetic details.",
+        400
+      );
+    }
+
     await validateUniqueSku(productData.sku, id, tx);
 
-    return productRepository.updateProduct(id, productData, tx);
+    // Build an explicit update payload.
+    const updateData = {
+      ...productData,
+    };
+
+    if (productData.categoryId !== undefined) {
+      updateData.categoryId = targetCategoryId;
+    }
+
+    if (targetSubcategoryId !== undefined) {
+      updateData.subcategoryId = targetSubcategoryId;
+    }
+
+    return productRepository.updateProduct(
+      id,
+      updateData,
+      tx
+    );
   });
 };
 
@@ -229,13 +543,87 @@ export const deactivateProduct = async (id) => {
     }
 
     if (!product.isActive) {
-      throw new AppError("Product is already inactive.", 409);
+      throw new AppError(
+        "Product is already inactive.",
+        409
+      );
     }
 
     return productRepository.deactivateProduct(id, tx);
   });
 };
+// --------------------------------------------------
+// REACTIVATE PRODUCT
+// --------------------------------------------------
 
+export const reactivateProduct = async (id) => {
+  return runTransactionWithRetry(async (tx) => {
+    // 1. Read the product and its current relationships.
+    const initialProduct =
+      await productRepository.findProductById(id, tx);
+
+    if (!initialProduct) {
+      throw new AppError("Product not found.", 404);
+    } 
+
+    // 2. Lock and validate the category.
+    await lockAndValidateCategory(
+      initialProduct.categoryId,
+      tx
+    );
+
+    // 3. Lock and validate the optional subcategory.
+    if (initialProduct.subcategoryId) {
+      await lockAndValidateSubcategory(
+        initialProduct.subcategoryId,
+        initialProduct.categoryId,
+        tx
+      );
+    }
+
+    // 4. Lock and validate the optional brand.
+    if (initialProduct.brandId) {
+      await lockAndValidateBrand(
+        initialProduct.brandId,
+        tx
+      );
+    }
+
+    // 5. Lock the product after its relationships.
+    await productRepository.lockProduct(id, tx);
+
+    // 6. Re-read after acquiring locks.
+    const product =
+      await productRepository.findProductById(id, tx);
+
+    if (!product) {
+      throw new AppError("Product not found.", 404);
+    }
+
+    // 7. Detect concurrent relationship changes.
+    if (
+      product.categoryId !== initialProduct.categoryId ||
+      product.subcategoryId !== initialProduct.subcategoryId ||
+      product.brandId !== initialProduct.brandId
+    ) {
+      throw new AppError(
+        "The product's relationships changed concurrently. Please try again.",
+        409
+      );
+    }
+
+    // 8. Prevent redundant reactivation.
+    if (product.isActive) {
+      throw new AppError(
+        "Product is already active.",
+        409
+      );
+    }
+
+    // 9. Reactivate the product.
+    return productRepository.reactivateProduct(id, tx);
+  });
+};
 // --------------------------------------------------
 // PRODUCT UNIT HELPERS
 // --------------------------------------------------
@@ -482,6 +870,7 @@ export const deactivateProductUnit = async (
     );
   });
 };
+
 // --------------------------------------------------
 // REACTIVATE PRODUCT UNIT
 // --------------------------------------------------
@@ -491,14 +880,11 @@ export const reactivateProductUnit = async (
   unitId
 ) => {
   return runTransactionWithRetry(async (tx) => {
-    // Lock the parent product to prevent concurrent unit changes.
     await productRepository.lockProduct(productId, tx);
 
-    // Ensure the parent product exists and is active.
     const product =
       await getActiveProductForUnitManagement(productId, tx);
 
-    // Ensure this unit belongs to the requested product.
     const unit =
       await productRepository.findProductUnitById(
         productId,
@@ -517,13 +903,10 @@ export const reactivateProductUnit = async (
       );
     }
 
-    // Prevent duplicate unit names within this product.
     validateUniqueUnitName(product, unit.name, unitId);
 
-    // Ensure the retained barcode is still valid.
     await validateUnitBarcode(unit.barcode, unitId, tx);
 
-    // Reactivate without changing the unit's other properties.
     return productRepository.reactivateProductUnit(
       unitId,
       tx

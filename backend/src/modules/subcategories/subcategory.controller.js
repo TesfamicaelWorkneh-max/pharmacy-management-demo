@@ -1,12 +1,15 @@
-
 import * as subcategoryService from "./subcategory.service.js";
 
-// Create a subcategory.
+// --------------------------------------------------
+// CREATE SUBCATEGORY
+// --------------------------------------------------
+
 export const createSubcategory = async (req, res, next) => {
   try {
-    const subcategory = await subcategoryService.createSubcategory(req.body);
+    const subcategory =
+      await subcategoryService.createSubcategory(req.body);
 
-    res.status(201).json({
+    return res.status(201).json({
       status: "success",
       message: "Subcategory created successfully.",
       data: {
@@ -18,14 +21,18 @@ export const createSubcategory = async (req, res, next) => {
   }
 };
 
-// Get all subcategories.
+// --------------------------------------------------
+// GET ALL SUBCATEGORIES
+// --------------------------------------------------
+
 export const getAllSubcategories = async (req, res, next) => {
   try {
-    const subcategories = await subcategoryService.getAllSubcategories({
-      categoryId: req.query.categoryId,
-    });
+    const subcategories =
+      await subcategoryService.getAllSubcategories(
+        req.validatedQuery ?? {}
+      );
 
-    res.status(200).json({
+    return res.status(200).json({
       status: "success",
       results: subcategories.length,
       data: {
@@ -37,14 +44,16 @@ export const getAllSubcategories = async (req, res, next) => {
   }
 };
 
-// Get one subcategory.
+// --------------------------------------------------
+// GET SUBCATEGORY BY ID
+// --------------------------------------------------
+
 export const getSubcategoryById = async (req, res, next) => {
   try {
-    const subcategory = await subcategoryService.getSubcategoryById(
-      req.params.id
-    );
+    const subcategory =
+      await subcategoryService.getSubcategoryById(req.params.id);
 
-    res.status(200).json({
+    return res.status(200).json({
       status: "success",
       data: {
         subcategory,
@@ -55,15 +64,19 @@ export const getSubcategoryById = async (req, res, next) => {
   }
 };
 
-// Update a subcategory.
+// --------------------------------------------------
+// UPDATE SUBCATEGORY
+// --------------------------------------------------
+
 export const updateSubcategory = async (req, res, next) => {
   try {
-    const subcategory = await subcategoryService.updateSubcategory(
-      req.params.id,
-      req.body
-    );
+    const subcategory =
+      await subcategoryService.updateSubcategory(
+        req.params.id,
+        req.body
+      );
 
-    res.status(200).json({
+    return res.status(200).json({
       status: "success",
       message: "Subcategory updated successfully.",
       data: {
@@ -75,14 +88,42 @@ export const updateSubcategory = async (req, res, next) => {
   }
 };
 
-// Delete a subcategory.
-export const deleteSubcategory = async (req, res, next) => {
-  try {
-    await subcategoryService.deleteSubcategory(req.params.id);
+// --------------------------------------------------
+// DEACTIVATE SUBCATEGORY
+// --------------------------------------------------
 
-    res.status(204).json({
+export const deactivateSubcategory = async (req, res, next) => {
+  try {
+    const subcategory =
+      await subcategoryService.deactivateSubcategory(req.params.id);
+
+    return res.status(200).json({
       status: "success",
-      data: null,
+      message: "Subcategory deactivated successfully.",
+      data: {
+        subcategory,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// ACTIVATE SUBCATEGORY
+// --------------------------------------------------
+
+export const activateSubcategory = async (req, res, next) => {
+  try {
+    const subcategory =
+      await subcategoryService.activateSubcategory(req.params.id);
+
+    return res.status(200).json({
+      status: "success",
+      message: "Subcategory activated successfully.",
+      data: {
+        subcategory,
+      },
     });
   } catch (error) {
     next(error);

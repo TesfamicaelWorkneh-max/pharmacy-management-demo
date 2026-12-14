@@ -15,6 +15,9 @@ import {
   getBrandById,
   updateBrand,
   deleteBrand,
+  deactivateBrand,
+  activateBrand,
+
 } from "./brand.controller.js";
 
 const router = Router();
@@ -39,5 +42,19 @@ router
     updateBrand
   )
   .delete(authorize("MANAGER"), validateBrandId, deleteBrand);
+
+router.patch(
+  "/:id/deactivate",
+  authorize("MANAGER"),
+  validateBrandId,
+  deactivateBrand
+);
+
+router.patch(
+  "/:id/activate",
+  authorize("MANAGER"),
+  validateBrandId,
+  activateBrand
+);
 
 export default router;

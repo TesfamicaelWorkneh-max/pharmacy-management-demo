@@ -54,24 +54,35 @@ const priceSchema = createDecimalSchema({
   positive: true,
 });
 
+// Decimal(16, 2): 14 integer digits, 2 decimal places.
+// Used for VAT, transportation, other charges and discount.
+const invoiceAmountSchema = createDecimalSchema({
+  maxIntegerDigits: 14,
+  maxDecimalPlaces: 2,
+});
+
 // --------------------------------------------------
 // SHARED RECEIPT FIELDS
 // --------------------------------------------------
 
 const receiptFieldsSchema = z.object({
-  supplierName: z
-    .string()
-    .trim()
-    .min(2, "Supplier name must contain at least 2 characters.")
-    .max(150),
+  supplierId: z.string().uuid("Invalid supplier ID."),
 
   supplierInvoiceNumber: z
     .string()
     .trim()
-    .min(1)
+    .min(1, "Invoice number cannot be empty.")
     .max(100)
     .nullable()
     .optional(),
+
+  vatAmount: invoiceAmountSchema.optional(),
+
+  transportationCost: invoiceAmountSchema.optional(),
+
+  otherCharges: invoiceAmountSchema.optional(),
+
+  discountAmount: invoiceAmountSchema.optional(),
 
   receivedAt: z.coerce.date().optional(),
 }).strict();
@@ -124,8 +135,7 @@ const receiptItemSchema = z.object({
     });
   }
 
-  // The purchase unit must have a corresponding selling price
-  // only if it is also sellable. This relationship is checked
+  // Purchase-unit and selling-unit relationships are checked
   // against the database in the service layer.
 });
 
@@ -142,6 +152,68 @@ export const createStockReceiptSchema = receiptFieldsSchema.extend({
 // --------------------------------------------------
 // UPDATE DRAFT RECEIPT
 // --------------------------------------------------
+const paymentAmountSchema = z
+  .union([z.string(), z.number().finite()])
+  .transform((value) => String(value).trim())
+  .pipe(
+    z
+      .string()
+      .min(1, "Payment amount is required.")
+      .regex(
+        /^\d+(?:\.\d{1,2})?$/,
+        "Enter a valid amount with at most 2 decimal places."
+      )
+      .refine((value) => {
+        const integerPart = value.split(".")[0];
+        const normalizedInteger =
+          integerPart.replace(/^0+(?=\d)/, "");
+
+        return normalizedInteger.length <= 14;
+      }, "Payment amount exceeds the allowed maximum.")
+      .refine(
+        (value) => /[1-9]/.test(value),
+        "Payment amount must be greater than zero."
+      )
+  );
+
+// --------------------------------------------------
+// CREATE SUPPLIER PAYMENT
+// --------------------------------------------------
+
+export const createSupplierPaymentSchema = z
+  .object({
+    amount: paymentAmountSchema,
+
+    method: z.enum([
+      "CASH",
+      "CBE",
+      "TELEBIRR",
+      "BANK_TRANSFER",
+    ]),
+
+    referenceNumber: z
+      .string()
+      .trim()
+      .min(1, "Reference number cannot be empty.")
+      .max(100)
+      .nullable()
+      .optional(),
+
+    notes: z
+      .string()
+      .trim()
+      .max(500)
+      .nullable()
+      .optional(),
+
+    paidAt: z.coerce.date().optional(),
+  })
+  .strict();
+
+// --------------------------------------------------
+// VALIDATE CREATE PAYMENT
+// --------------------------------------------------
+
 
 export const updateStockReceiptSchema = receiptFieldsSchema
   .partial()
@@ -165,7 +237,7 @@ export const updateStockReceiptSchema = receiptFieldsSchema
 
 export const stockReceiptIdSchema = z.object({
   receiptId: z.string().uuid("Invalid stock receipt ID."),
-});
+}).strict();
 
 // --------------------------------------------------
 // VALIDATION MIDDLEWARE
@@ -212,5 +284,25 @@ export const validateStockReceiptId = (req, res, next) => {
     });
   }
 
+  next();
+};
+export const validateCreateSupplierPayment = (
+  req,
+  res,
+  next
+) => {
+  const result = createSupplierPaymentSchema.safeParse(
+    req.body
+  );
+
+  if (!result.success) {
+    return res.status(400).json({
+      status: "fail",
+      message: "Invalid supplier payment data.",
+      errors: result.error.flatten(),
+    });
+  }
+
+  req.body = result.data;
   next();
 };

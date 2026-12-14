@@ -3,23 +3,39 @@ import { Router } from "express";
 
 import * as stockReceiptController from "./stock-receipt.controller.js";
 import * as openingBalanceController from "./opening-balance.controller.js";
+
 import {
   validateCreateStockReceipt,
   validateUpdateStockReceipt,
   validateStockReceiptId,
+  validateCreateSupplierPayment,
 } from "./stock-receipt.validation.js";
 
 import authenticate from "../../middlewares/authenticate.middleware.js";
 import authorize from "../../middlewares/authorize.middleware.js";
+
 const router = Router();
-// All stock receipt routes require authentication.
+
+// --------------------------------------------------
+// AUTHENTICATION
+// --------------------------------------------------
+
 router.use(authenticate);
+
+// --------------------------------------------------
+// OPENING BALANCES
+// --------------------------------------------------
+
 router.post(
   "/opening-balances/initialize",
   authorize("MANAGER"),
   openingBalanceController.initializeOpeningBalances
 );
-// Create a draft stock receipt - Manager only.
+
+// --------------------------------------------------
+// CREATE STOCK RECEIPT
+// --------------------------------------------------
+
 router.post(
   "/",
   authorize("MANAGER"),
@@ -27,14 +43,34 @@ router.post(
   stockReceiptController.createStockReceipt
 );
 
-// Retrieve all stock receipts - Manager only.
+// --------------------------------------------------
+// GET ALL STOCK RECEIPTS
+// --------------------------------------------------
+
 router.get(
   "/",
   authorize("MANAGER"),
   stockReceiptController.getAllStockReceipts
 );
 
-// Retrieve one stock receipt - Manager only.
+// --------------------------------------------------
+// GET STOCK RECEIPT BY ID
+// --------------------------------------------------
+// SUPPLIER PAYMENTS
+router.post(
+  "/:receiptId/payments",
+  authorize("MANAGER"),
+  validateStockReceiptId,
+  validateCreateSupplierPayment,
+  stockReceiptController.recordSupplierPayment
+);
+
+router.get(
+  "/:receiptId/payments",
+  authorize("MANAGER"),
+  validateStockReceiptId,
+  stockReceiptController.getSupplierPayments
+);
 router.get(
   "/:receiptId",
   authorize("MANAGER"),
@@ -42,7 +78,10 @@ router.get(
   stockReceiptController.getStockReceiptById
 );
 
-// Update a draft stock receipt - Manager only.
+// --------------------------------------------------
+// UPDATE DRAFT STOCK RECEIPT
+// --------------------------------------------------
+
 router.patch(
   "/:receiptId",
   authorize("MANAGER"),
@@ -51,7 +90,10 @@ router.patch(
   stockReceiptController.updateStockReceipt
 );
 
-// Post a draft stock receipt - Manager only.
+// --------------------------------------------------
+// POST STOCK RECEIPT
+// --------------------------------------------------
+
 router.post(
   "/:receiptId/post",
   authorize("MANAGER"),

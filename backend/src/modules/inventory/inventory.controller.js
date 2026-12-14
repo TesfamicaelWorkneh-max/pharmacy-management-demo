@@ -1,133 +1,344 @@
 
 import * as inventoryService from "./inventory.service.js";
 
-// Financial fields visible only to MANAGER.
-const FINANCIAL_FIELDS = new Set([
-  "purchasePrice",
-  "physicalInventoryValue",
-  "sellableInventoryValue",
-]);
+// --------------------------------------------------
+// EXISTING INVENTORY
+// --------------------------------------------------
 
-// Remove management-level financial fields from API responses.
-const filterFinancialFields = (data, role) => {
-  if (role === "MANAGER") {
-    return data;
-  }
-
-  return JSON.parse(
-    JSON.stringify(data, (key, value) => {
-      if (FINANCIAL_FIELDS.has(key)) {
-        return undefined;
-      }
-
-      return value;
-    })
-  );
-};
-
-// Retrieve inventory for all products.
 export const getAllInventory = async (req, res, next) => {
   try {
-    const products = await inventoryService.getAllInventory();
+    const inventory = await inventoryService.getAllInventory();
 
-    const filteredProducts = filterFinancialFields(
-      products,
-      req.user.role
-    );
-
-    return res.status(200).json({
+    res.status(200).json({
       status: "success",
-      results: filteredProducts.length,
-      data: {
-        products: filteredProducts,
-      },
+      results: inventory.length,
+      data: { inventory },
     });
   } catch (error) {
     next(error);
   }
 };
 
-// Retrieve inventory summary.
-export const getInventorySummary = async (req, res, next) => {
+export const getInventoryByProductId = async (
+  req,
+  res,
+  next,
+) => {
   try {
-    const summary = await inventoryService.getInventorySummary();
+    const inventory =
+      await inventoryService.getInventoryByProductId(
+        req.params.id,
+      );
 
-    const filteredSummary = filterFinancialFields(
-      summary,
-      req.user.role
-    );
-
-    return res.status(200).json({
-      status: "success",
-      data: {
-        summary: filteredSummary,
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-// Retrieve inventory for one product.
-export const getInventoryByProductId = async (req, res, next) => {
-  try {
-    const product = await inventoryService.getInventoryByProductId(
-      req.params.id
-    );
-
-    if (!product) {
+    if (!inventory) {
       return res.status(404).json({
         status: "fail",
-        message: "Product not found.",
+        message: "Product inventory was not found.",
       });
     }
 
-    const filteredProduct = filterFinancialFields(
-      product,
-      req.user.role
-    );
-
-    return res.status(200).json({
+    res.status(200).json({
       status: "success",
-      data: {
-        product: filteredProduct,
-      },
+      data: { inventory },
     });
   } catch (error) {
     next(error);
   }
 };
 
-// Retrieve inventory batches for one product.
 export const getInventoryBatchesByProductId = async (
   req,
   res,
-  next
+  next,
 ) => {
   try {
     const batches =
       await inventoryService.getInventoryBatchesByProductId(
-        req.params.id
+        req.params.id,
       );
 
     if (!batches) {
       return res.status(404).json({
         status: "fail",
-        message: "Product not found.",
+        message: "Product inventory was not found.",
       });
     }
 
-    const filteredBatches = filterFinancialFields(
-      batches,
-      req.user.role
-    );
-
-    return res.status(200).json({
+    res.status(200).json({
       status: "success",
-      results: filteredBatches.length,
-      data: {
-        batches: filteredBatches,
-      },
+      results: batches.length,
+      data: { batches },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getInventorySummary = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const summary =
+      await inventoryService.getInventorySummary();
+
+    res.status(200).json({
+      status: "success",
+      data: { summary },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// VALUATION REPORTS
+// --------------------------------------------------
+
+export const getInventoryValuation = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const valuation =
+      await inventoryService.getInventoryValuation();
+
+    res.status(200).json({
+      status: "success",
+      data: { valuation },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getInventoryValuationByProduct = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const products =
+      await inventoryService.getInventoryValuationByProduct();
+
+    res.status(200).json({
+      status: "success",
+      results: products.length,
+      data: { products },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getInventoryValuationByCategory = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const categories =
+      await inventoryService.getInventoryValuationByCategory();
+
+    res.status(200).json({
+      status: "success",
+      results: categories.length,
+      data: { categories },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getInventoryValuationByBatch = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const batches =
+      await inventoryService.getInventoryValuationByBatch();
+
+    res.status(200).json({
+      status: "success",
+      results: batches.length,
+      data: { batches },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// OPERATIONAL REPORTS
+// --------------------------------------------------
+
+export const getLowStockReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const products =
+      await inventoryService.getLowStockReport();
+
+    res.status(200).json({
+      status: "success",
+      results: products.length,
+      data: { products },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getExpiryReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const batches =
+      await inventoryService.getExpiryReport(req.query);
+
+    res.status(200).json({
+      status: "success",
+      results: batches.length,
+      data: { batches },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getQuarantinedStockReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const batches =
+      await inventoryService.getQuarantinedStockReport();
+
+    res.status(200).json({
+      status: "success",
+      results: batches.length,
+      data: { batches },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// STOCK MOVEMENT REPORTS
+// --------------------------------------------------
+
+export const getAllStockMovements = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const movements =
+      await inventoryService.getAllStockMovements();
+
+    res.status(200).json({
+      status: "success",
+      results: movements.length,
+      data: { movements },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getStockMovementReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const report =
+      await inventoryService.getStockMovementReport(
+        req.query,
+      );
+
+    res.status(200).json({
+      status: "success",
+      results: report.movements.length,
+      pagination: report.pagination,
+      data: { movements: report.movements },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getStockMovementSummary = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const summary =
+      await inventoryService.getStockMovementSummary(
+        req.query,
+      );
+
+    res.status(200).json({
+      status: "success",
+      data: { summary },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// ADJUSTMENT AND WRITE-OFF REPORTS
+// --------------------------------------------------
+
+export const getStockAdjustmentReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const report =
+      await inventoryService.getStockAdjustmentReport(
+        req.query,
+      );
+
+    res.status(200).json({
+      status: "success",
+      results: report.adjustments.length,
+      pagination: report.pagination,
+      data: { adjustments: report.adjustments },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getStockWriteOffReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const report =
+      await inventoryService.getStockWriteOffReport(
+        req.query,
+      );
+
+    res.status(200).json({
+      status: "success",
+      results: report.writeOffs.length,
+      pagination: report.pagination,
+      data: { writeOffs: report.writeOffs },
     });
   } catch (error) {
     next(error);

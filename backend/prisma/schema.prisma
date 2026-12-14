@@ -17,6 +17,12 @@ enum Role {
   SELLER
 }
 
+enum ProductProfile {
+  MEDICINE
+  COSMETIC
+  GENERAL
+}
+
 enum BatchStatus {
   ACTIVE
   EXPIRED
@@ -30,6 +36,11 @@ enum ReceiptStatus {
 }
 
 enum StockAdjustmentStatus {
+  DRAFT
+  POSTED
+}
+
+enum StockWriteOffStatus {
   DRAFT
   POSTED
 }
@@ -48,9 +59,75 @@ enum StockMovementReferenceType {
   STOCK_RECEIPT_ITEM
   OPENING_BALANCE
   SALE_ITEM
+  SALE_ITEM_BATCH_ALLOCATION
   SALE_RETURN_ITEM
   STOCK_ADJUSTMENT
   STOCK_WRITE_OFF
+}
+
+enum SalesOrderStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  RETURNED_TO_SELLER
+  CANCELLED
+  CONVERTED_TO_SALE
+}
+
+enum SalesOrderEventType {
+  CREATED
+  ITEM_ADDED
+  ITEM_UPDATED
+  ITEM_REMOVED
+  SUBMITTED
+  CLAIMED
+  RETURNED_TO_SELLER
+  CANCELLED
+  CONVERTED_TO_SALE
+}
+
+// --------------------------------------------------
+// CHECKOUT ENUMS
+// --------------------------------------------------
+
+enum PaymentMethod {
+  CASH
+  CBE
+  TELEBIRR
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  VOIDED
+}
+
+enum SaleReturnStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ReturnDisposition {
+  RESTOCK
+  QUARANTINE
+  WRITE_OFF
+}
+
+enum ReturnItemCondition {
+  SEALED
+  OPENED
+  DAMAGED
+  DEFECTIVE
+  EXPIRED
+  OTHER
+}
+
+enum RefundStatus {
+  PENDING
+  PAID
 }
 
 // --------------------------------------------------
@@ -66,16 +143,38 @@ model User {
 
   sessions Session[]
 
-  createdStockReceipts StockReceipt[] @relation("ReceiptCreatedBy")
-  postedStockReceipts  StockReceipt[] @relation("ReceiptPostedBy")
-
-  createdStockMovements StockMovement[] @relation("StockMovementCreatedBy")
+  createdStockReceipts     StockReceipt[]    @relation("ReceiptCreatedBy")
+  postedStockReceipts      StockReceipt[]    @relation("ReceiptPostedBy")
+  recordedSupplierPayments SupplierPayment[] @relation("SupplierPaymentRecordedBy")
+  createdStockMovements    StockMovement[]   @relation("StockMovementCreatedBy")
 
   createdStockAdjustments StockAdjustment[] @relation("AdjustmentCreatedBy")
   postedStockAdjustments  StockAdjustment[] @relation("AdjustmentPostedBy")
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdStockWriteOffs StockWriteOff[] @relation("WriteOffCreatedBy")
+  postedStockWriteOffs  StockWriteOff[] @relation("WriteOffPostedBy")
+
+  createdSalesOrders  SalesOrder[] @relation("SalesOrderSeller")
+  assignedSalesOrders SalesOrder[] @relation("SalesOrderCashier")
+
+  salesOrderEvents SalesOrderEvent[] @relation("SalesOrderEventActor")
+
+  // Completed sales
+  createdSales   Sale[] @relation("SaleSeller")
+  processedSales Sale[] @relation("SaleCashier")
+
+  // Payment audit relations
+  recordedPayments  Payment[] @relation("PaymentRecordedBy")
+  confirmedPayments Payment[] @relation("PaymentConfirmedBy")
+  failedPayments    Payment[] @relation("PaymentFailedBy")
+  voidedPayments    Payment[] @relation("PaymentVoidedBy")
+
+  requestedSaleReturns  SaleReturn[]           @relation("SaleReturnRequestedBy")
+  reviewedSaleReturns   SaleReturn[]           @relation("SaleReturnReviewedBy")
+  paidSaleRefunds       ReturnRefund[]         @relation("ReturnRefundPaidBy")
+  productDemandRequests ProductDemandRequest[] @relation("ProductDemandRequestedBy")
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
 }
 
 model Session {
@@ -96,16 +195,25 @@ model Session {
 // --------------------------------------------------
 
 model Category {
-  id          String  @id @default(uuid())
-  name        String  @unique
-  description String?
-  isActive    Boolean @default(true)
+  id             String         @id @default(uuid())
+  name           String         @unique
+  description    String?
+  productProfile ProductProfile @default(GENERAL)
+  isActive       Boolean        @default(true)
 
   subcategories Subcategory[]
+  products      Product[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([productProfile])
+  @@index([isActive])
 }
+
+// --------------------------------------------------
+// PRODUCT SUBCATEGORIES
+// --------------------------------------------------
 
 model Subcategory {
   id         String  @id @default(uuid())
@@ -122,6 +230,7 @@ model Subcategory {
 
   @@unique([categoryId, name])
   @@index([categoryId])
+  @@index([isActive])
 }
 
 // --------------------------------------------------
@@ -140,36 +249,57 @@ model Brand {
 }
 
 // --------------------------------------------------
-// PRODUCTS
+// SUPPLIERS
+// --------------------------------------------------
+
+model Supplier {
+  id String @id @default(uuid())
+
+  name        String  @unique
+  phone       String?
+  email       String?
+  address     String?
+  contactName String?
+  notes       String?
+
+  isActive Boolean @default(true)
+
+  stockReceipts StockReceipt[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// --------------------------------------------------
+// PRODUCTS - SHARED INFORMATION
 // --------------------------------------------------
 
 model Product {
-  id                   String  @id @default(uuid())
-  name                 String
-  genericName          String?
-  strength             String?
-  dosageForm           String?
-  requiresPrescription Boolean @default(false)
+  id String @id @default(uuid())
 
-  // Internal unique product identifier.
-  sku String @unique
-
+  name        String
+  sku         String  @unique
   description String?
 
   imageUrl    String?
   imageFileId String?
 
-  // Reorder threshold expressed in base units.
   reorderLevel Decimal @default(10) @db.Decimal(14, 3)
 
-  subcategoryId String
+  categoryId    String
+  subcategoryId String?
   brandId       String?
 
   isActive Boolean @default(true)
 
-  subcategory Subcategory @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
+  category    Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subcategory Subcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
+  brand       Brand?       @relation(fields: [brandId], references: [id], onDelete: SetNull)
 
-  brand Brand? @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  medicineDetails MedicineDetails?
+  cosmeticDetails CosmeticDetails?
 
   units   ProductUnit[]
   batches ProductBatch[]
@@ -177,14 +307,62 @@ model Product {
   stockMovements StockMovement[]
 
   stockAdjustmentItems StockAdjustmentItem[]
+  stockWriteOffItems   StockWriteOffItem[]
+
+  salesOrderItems SalesOrderItem[]
+  saleItems       SaleItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([categoryId])
   @@index([subcategoryId])
   @@index([brandId])
   @@index([name])
+}
+
+// --------------------------------------------------
+// MEDICINE DETAILS
+// --------------------------------------------------
+
+model MedicineDetails {
+  id        String @id @default(uuid())
+  productId String @unique
+
+  genericName          String?
+  strength             String?
+  dosageForm           String?
+  requiresPrescription Boolean @default(false)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   @@index([genericName])
+}
+
+// --------------------------------------------------
+// COSMETIC DETAILS
+// --------------------------------------------------
+
+model CosmeticDetails {
+  id        String @id @default(uuid())
+  productId String @unique
+
+  productType String?
+  skinType    String?
+  hairType    String?
+  ingredients String?
+  shade       String?
+
+  netContent     Decimal? @db.Decimal(14, 3)
+  netContentUnit String?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // --------------------------------------------------
@@ -198,10 +376,8 @@ model ProductUnit {
   name         String
   abbreviation String?
 
-  // Barcode belongs to a specific product unit.
   barcode String? @unique
 
-  // Number of base units represented by one of this unit.
   conversionToBaseUnit Decimal @db.Decimal(14, 6)
 
   isBaseUnit    Boolean @default(false)
@@ -213,11 +389,12 @@ model ProductUnit {
 
   batchPrices BatchUnitPrice[]
 
-  // Historical purchase-unit references.
   purchaseReceiptItems StockReceiptItem[] @relation("ReceiptPurchaseUnit")
 
-  // Proposed selling prices in draft receipt items.
   receiptUnitPrices StockReceiptItemUnitPrice[] @relation("ReceiptItemUnitPrice")
+
+  salesOrderItems SalesOrderItem[]
+  saleItems       SaleItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -231,34 +408,49 @@ model ProductUnit {
 // STOCK RECEIPTS
 // --------------------------------------------------
 
+// --------------------------------------------------
+// STOCK RECEIPTS & SUPPLIER INVOICES
+// --------------------------------------------------
+
 model StockReceipt {
   id String @id @default(uuid())
 
-  // Internal unique receipt reference.
   receiptNumber String @unique
 
-  // Supplier information.
-  supplierName          String
+  // Supplier relationship and historical snapshot.
+  supplierId   String?
+  supplierName String
+
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
   supplierInvoiceNumber String?
+
+  // Financial breakdown.
+  productPurchaseTotal Decimal @default(0) @db.Decimal(16, 2)
+
+  vatAmount          Decimal @default(0) @db.Decimal(16, 2)
+  transportationCost Decimal @default(0) @db.Decimal(16, 2)
+  otherCharges       Decimal @default(0) @db.Decimal(16, 2)
+  discountAmount     Decimal @default(0) @db.Decimal(16, 2)
+
+  invoiceTotal Decimal @default(0) @db.Decimal(16, 2)
 
   status ReceiptStatus @default(DRAFT)
 
-  // Actual date the pharmacy received the delivery.
   receivedAt DateTime @default(now())
 
-  // Employee who created the receipt.
   createdById String
 
   createdBy User @relation("ReceiptCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
 
-  // Employee who finalized the receipt.
   postedById String?
 
   postedBy User? @relation("ReceiptPostedBy", fields: [postedById], references: [id], onDelete: Restrict)
 
   postedAt DateTime?
 
-  items StockReceiptItem[]
+  items    StockReceiptItem[]
+  payments SupplierPayment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -267,6 +459,7 @@ model StockReceipt {
   @@index([receivedAt])
   @@index([createdById])
   @@index([postedById])
+  @@index([supplierId, receivedAt])
 }
 
 // --------------------------------------------------
@@ -278,20 +471,14 @@ model StockReceiptItem {
   receiptId String
   productId String
 
-  // Manufacturer's batch number.
-  // Repeated numbers are allowed across deliveries.
   batchNumber String
 
-  // Unit used when purchasing this product.
   purchaseUnitId String
 
-  // Quantity entered in the original purchase unit.
   receivedQuantity Decimal @db.Decimal(14, 3)
 
-  // Historical conversion factor at receiving time.
   purchaseUnitConversion Decimal @db.Decimal(14, 6)
 
-  // Purchase price for one original purchase unit.
   purchasePricePerPurchaseUnit Decimal @db.Decimal(12, 2)
 
   expiryDate DateTime? @db.Date
@@ -300,12 +487,10 @@ model StockReceiptItem {
 
   receipt StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
 
-  // The purchase unit and product must belong together.
   purchaseUnit ProductUnit @relation("ReceiptPurchaseUnit", fields: [purchaseUnitId, productId], references: [id, productId], onDelete: Restrict)
 
   unitPrices StockReceiptItemUnitPrice[]
 
-  // Created when the receipt is posted.
   productBatch ProductBatch?
 
   createdAt DateTime @default(now())
@@ -329,10 +514,8 @@ model StockReceiptItemUnitPrice {
   productUnitId String
   productId     String
 
-  // Proposed selling price for one configured unit.
   sellingPrice Decimal @db.Decimal(12, 2)
 
-  // Both relationships must belong to the same product.
   receiptItem StockReceiptItem @relation(fields: [receiptItemId, productId], references: [id, productId], onDelete: Restrict)
 
   productUnit ProductUnit @relation("ReceiptItemUnitPrice", fields: [productUnitId, productId], references: [id, productId], onDelete: Restrict)
@@ -346,6 +529,38 @@ model StockReceiptItemUnitPrice {
 }
 
 // --------------------------------------------------
+// SUPPLIER PAYMENTS
+// --------------------------------------------------
+
+model SupplierPayment {
+  id String @id @default(uuid())
+
+  receiptId String
+
+  amount Decimal @db.Decimal(16, 2)
+
+  method PaymentMethod
+
+  referenceNumber String?
+  notes           String?
+
+  paidAt DateTime @default(now())
+
+  recordedById String
+
+  receipt StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+
+  recordedBy User @relation("SupplierPaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([receiptId, paidAt])
+  @@index([method, paidAt])
+  @@index([recordedById, paidAt])
+  @@index([referenceNumber])
+}
+
+// --------------------------------------------------
 // PRODUCT INVENTORY BATCHES
 // --------------------------------------------------
 
@@ -353,17 +568,14 @@ model ProductBatch {
   id        String @id @default(uuid())
   productId String
 
-  // Optional for compatibility with legacy batches.
   stockReceiptItemId String? @unique
 
   batchNumber String
   status      BatchStatus @default(ACTIVE)
 
-  // Both prices are expressed per base unit.
   purchasePrice Decimal @db.Decimal(16, 6)
   sellingPrice  Decimal @db.Decimal(12, 2)
 
-  // All quantities are expressed in the product's base unit.
   quantityReceived  Decimal @db.Decimal(14, 3)
   remainingQuantity Decimal @db.Decimal(14, 3)
 
@@ -372,7 +584,6 @@ model ProductBatch {
 
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
 
-  // One receipt item can create at most one batch.
   stockReceiptItem StockReceiptItem? @relation(fields: [stockReceiptItemId], references: [id], onDelete: Restrict)
 
   unitPrices BatchUnitPrice[]
@@ -380,6 +591,11 @@ model ProductBatch {
   stockMovements StockMovement[]
 
   stockAdjustmentItems StockAdjustmentItem[]
+  stockWriteOffItems   StockWriteOffItem[]
+
+  saleBatchAllocations    SaleItemBatchAllocation[]
+  saleReturnOriginalItems SaleReturnItem[]          @relation("SaleReturnOriginalBatch")
+  saleReturnCreatedItems  SaleReturnItem[]          @relation("SaleReturnCreatedBatch")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -401,10 +617,8 @@ model BatchUnitPrice {
   productUnitId  String
   productId      String
 
-  // Selling price for one configured selling unit.
   sellingPrice Decimal @db.Decimal(12, 2)
 
-  // Both relationships must reference the same product.
   productBatch ProductBatch @relation(fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
 
   productUnit ProductUnit @relation(fields: [productUnitId, productId], references: [id, productId], onDelete: Restrict)
@@ -416,10 +630,6 @@ model BatchUnitPrice {
   @@index([productUnitId])
   @@index([productId])
 }
-
-// --------------------------------------------------
-// STOCK ADJUSTMENTS
-// --------------------------------------------------
 
 // --------------------------------------------------
 // STOCK ADJUSTMENTS
@@ -485,6 +695,74 @@ model StockAdjustmentItem {
   @@index([adjustmentId])
 }
 
+// --------------------------------------------------
+// STOCK WRITE-OFFS
+// --------------------------------------------------
+
+model StockWriteOff {
+  id String @id @default(uuid())
+
+  writeOffNumber String @unique
+
+  status StockWriteOffStatus @default(DRAFT)
+
+  reason String
+  notes  String?
+
+  createdById String
+
+  createdBy User @relation("WriteOffCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  postedById String?
+
+  postedBy User? @relation("WriteOffPostedBy", fields: [postedById], references: [id], onDelete: Restrict)
+
+  postedAt DateTime?
+
+  items StockWriteOffItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([createdById])
+  @@index([postedById])
+}
+
+model StockWriteOffItem {
+  id String @id @default(uuid())
+
+  writeOffId     String
+  productId      String
+  productBatchId String
+
+  writeOffQuantity Decimal @db.Decimal(14, 3)
+
+  quantityBefore Decimal? @db.Decimal(14, 3)
+  quantityAfter  Decimal? @db.Decimal(14, 3)
+
+  notes String?
+
+  writeOff StockWriteOff @relation(fields: [writeOffId], references: [id], onDelete: Restrict)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  productBatch ProductBatch @relation(fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([writeOffId, productBatchId])
+  @@index([productId])
+  @@index([productBatchId])
+  @@index([writeOffId])
+}
+
+// --------------------------------------------------
+// STOCK MOVEMENT LEDGER
+// --------------------------------------------------
+
 model StockMovement {
   id String @id @default(uuid())
 
@@ -493,28 +771,19 @@ model StockMovement {
 
   movementType StockMovementType
 
-  // Signed quantity in the product's base unit.
-  // Positive = stock added.
-  // Negative = stock removed.
   quantityDelta Decimal @db.Decimal(14, 3)
 
-  // Quantity snapshots at the time of movement.
   quantityBefore Decimal @db.Decimal(14, 3)
   quantityAfter  Decimal @db.Decimal(14, 3)
 
-  // Historical purchase cost per base unit.
-  // Useful for future cost-of-goods-sold reporting.
   unitCostSnapshot Decimal? @db.Decimal(16, 6)
 
-  // Identifies the business record that caused this movement.
   referenceType StockMovementReferenceType?
   referenceId   String?
 
-  // Optional explanation, especially for adjustments and write-offs.
   reason String?
   notes  String?
 
-  // Employee responsible for the movement.
   createdById String
 
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -523,7 +792,6 @@ model StockMovement {
 
   createdBy User @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
 
-  // Business event time and actual ledger-record creation time.
   occurredAt DateTime @default(now())
   createdAt  DateTime @default(now())
 
@@ -532,4 +800,430 @@ model StockMovement {
   @@index([movementType, createdAt])
   @@index([referenceType, referenceId])
   @@index([createdById])
+}
+
+// --------------------------------------------------
+// SALES ORDERS
+// --------------------------------------------------
+
+model SalesOrder {
+  id String @id @default(uuid())
+
+  orderNumber String @unique
+
+  status SalesOrderStatus @default(DRAFT)
+
+  sellerId String
+  seller   User   @relation("SalesOrderSeller", fields: [sellerId], references: [id], onDelete: Restrict)
+
+  cashierId String?
+  cashier   User?   @relation("SalesOrderCashier", fields: [cashierId], references: [id], onDelete: Restrict)
+
+  submittedAt DateTime?
+  claimedAt   DateTime?
+  returnedAt  DateTime?
+  cancelledAt DateTime?
+  convertedAt DateTime?
+
+  sellerNotes  String?
+  cashierNotes String?
+
+  items    SalesOrderItem[]
+  events   SalesOrderEvent[]
+  payments Payment[]
+
+  sale Sale?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([sellerId, createdAt])
+  @@index([cashierId, status])
+  @@index([orderNumber])
+}
+
+// --------------------------------------------------
+// SALES ORDER ITEMS
+// --------------------------------------------------
+
+model SalesOrderItem {
+  id String @id @default(uuid())
+
+  orderId String
+
+  productId     String
+  productUnitId String
+
+  quantity Decimal @db.Decimal(14, 3)
+
+  productNameSnapshot String
+  skuSnapshot         String
+
+  unitNameSnapshot         String
+  unitAbbreviationSnapshot String?
+
+  unitConversionSnapshot Decimal @db.Decimal(14, 6)
+
+  order SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  productUnit ProductUnit @relation(fields: [productUnitId, productId], references: [id, productId], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([orderId, productId])
+  @@index([orderId])
+  @@index([productId])
+  @@index([productUnitId])
+}
+
+// --------------------------------------------------
+// SALES ORDER EVENT HISTORY
+// --------------------------------------------------
+
+model SalesOrderEvent {
+  id String @id @default(uuid())
+
+  orderId String
+  actorId String
+
+  eventType SalesOrderEventType
+
+  fromStatus SalesOrderStatus?
+  toStatus   SalesOrderStatus?
+
+  notes String?
+
+  order SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  actor User @relation("SalesOrderEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+// --------------------------------------------------
+// PAYMENTS
+// --------------------------------------------------
+
+// --------------------------------------------------
+// PAYMENTS
+// --------------------------------------------------
+
+model Payment {
+  id String @id @default(uuid())
+
+  salesOrderId String
+  saleId       String?
+
+  method PaymentMethod
+  status PaymentStatus @default(PENDING)
+
+  amount Decimal @db.Decimal(16, 2)
+
+  // Identifies the exact checkout quotation.
+  quoteFingerprint String
+
+  referenceNumber String?
+  notes           String?
+
+  // Payment audit information
+  recordedById  String
+  confirmedById String?
+  failedById    String?
+  voidedById    String?
+
+  recordedBy  User  @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  confirmedBy User? @relation("PaymentConfirmedBy", fields: [confirmedById], references: [id], onDelete: Restrict)
+  failedBy    User? @relation("PaymentFailedBy", fields: [failedById], references: [id], onDelete: Restrict)
+  voidedBy    User? @relation("PaymentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  // Same-order consistency is enforced by a custom SQL constraint.
+  sale Sale? @relation(fields: [saleId, salesOrderId], references: [id, salesOrderId], onDelete: Restrict)
+
+  // Payment state timestamps
+  confirmedAt DateTime?
+  failedAt    DateTime?
+  voidedAt    DateTime?
+
+  // Audit reasons
+  failedReason String?
+  voidReason   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([salesOrderId, status])
+  @@index([saleId])
+  @@index([method, createdAt])
+  @@index([recordedById, createdAt])
+  @@index([confirmedById, confirmedAt])
+  @@index([failedById, failedAt])
+  @@index([voidedById, voidedAt])
+  @@index([referenceNumber])
+  @@index([quoteFingerprint])
+}
+
+// --------------------------------------------------
+// COMPLETED SALES
+// --------------------------------------------------
+
+model Sale {
+  id String @id @default(uuid())
+
+  saleNumber String @unique
+
+  // A sales order can produce only one completed sale.
+  salesOrderId String @unique
+
+  sellerId  String
+  cashierId String
+
+  totalAmount Decimal @db.Decimal(16, 2)
+
+  totalCost Decimal @db.Decimal(16, 6)
+
+  grossProfit Decimal @db.Decimal(16, 6)
+
+  soldAt DateTime @default(now())
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  seller User @relation("SaleSeller", fields: [sellerId], references: [id], onDelete: Restrict)
+
+  cashier User @relation("SaleCashier", fields: [cashierId], references: [id], onDelete: Restrict)
+
+  items SaleItem[]
+
+  payments Payment[]
+  returns  SaleReturn[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([id, salesOrderId])
+  @@index([soldAt])
+  @@index([sellerId, soldAt])
+  @@index([cashierId, soldAt])
+  @@index([saleNumber])
+}
+
+// --------------------------------------------------
+// COMPLETED SALE ITEMS
+// --------------------------------------------------
+
+model SaleItem {
+  id            String @id @default(uuid())
+  saleId        String
+  productId     String
+  productUnitId String
+
+  quantity Decimal @db.Decimal(14, 3)
+
+  productNameSnapshot  String
+  skuSnapshot          String
+  categoryIdSnapshot   String
+  categoryNameSnapshot String
+
+  unitNameSnapshot         String
+  unitAbbreviationSnapshot String?
+  unitConversionSnapshot   Decimal @db.Decimal(14, 6)
+
+  lineTotal       Decimal @db.Decimal(16, 2)
+  costOfGoodsSold Decimal @db.Decimal(16, 6)
+
+  sale        Sale        @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productUnit ProductUnit @relation(fields: [productUnitId], references: [id], onDelete: Restrict)
+
+  batchAllocations SaleItemBatchAllocation[]
+  returnItems      SaleReturnItem[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([id, productId])
+  @@index([saleId])
+  @@index([productId])
+  @@index([productUnitId])
+  @@index([categoryIdSnapshot])
+}
+
+// --------------------------------------------------
+// SALE ITEM BATCH ALLOCATIONS
+// --------------------------------------------------
+
+model SaleItemBatchAllocation {
+  id String @id @default(uuid())
+
+  saleItemId String
+
+  productBatchId String
+  productId      String
+
+  // Inventory is always deducted in the product's base unit.
+  allocatedBaseQuantity Decimal @db.Decimal(14, 3)
+
+  // Snapshot of the batch's selling price in the sale unit.
+  sellingPricePerSaleUnit Decimal @db.Decimal(12, 2)
+
+  // Snapshot of the batch's acquisition cost per base unit.
+  unitCostSnapshot Decimal @db.Decimal(16, 6)
+
+  // Financial snapshots for this particular allocation.
+  lineAmount Decimal @db.Decimal(16, 2)
+
+  costAmount Decimal @db.Decimal(16, 6)
+
+  saleItem SaleItem @relation(fields: [saleItemId, productId], references: [id, productId], onDelete: Restrict)
+
+  productBatch ProductBatch @relation(fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
+
+  returnItems SaleReturnItem[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([id, productId])
+  @@unique([saleItemId, productBatchId])
+  @@index([productBatchId])
+  @@index([productId])
+}
+
+// --------------------------------------------------
+// SALES RETURNS & REFUNDS
+// --------------------------------------------------
+
+model SaleReturn {
+  id String @id @default(uuid())
+
+  returnNumber String @unique
+  saleId       String
+
+  status SaleReturnStatus @default(PENDING)
+
+  reason String
+  notes  String?
+
+  requestedById String
+  reviewedById  String?
+
+  reviewedAt  DateTime?
+  reviewNotes String?
+
+  refundAmount Decimal       @default(0) @db.Decimal(16, 2)
+  refundStatus RefundStatus?
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
+
+  requestedBy User  @relation("SaleReturnRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  reviewedBy  User? @relation("SaleReturnReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  items   SaleReturnItem[]
+  refunds ReturnRefund[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([saleId, createdAt])
+  @@index([status, createdAt])
+  @@index([requestedById, createdAt])
+  @@index([reviewedById, reviewedAt])
+}
+
+model SaleReturnItem {
+  id String @id @default(uuid())
+
+  returnId String
+
+  saleItemId     String
+  allocationId   String
+  productId      String
+  productBatchId String
+
+  requestedBaseQuantity Decimal             @db.Decimal(14, 3)
+  itemCondition         ReturnItemCondition
+  approvedBaseQuantity  Decimal?            @db.Decimal(14, 3)
+
+  disposition ReturnDisposition?
+
+  refundAmount Decimal? @db.Decimal(16, 2)
+  costAmount   Decimal? @db.Decimal(16, 6)
+
+  quantityBefore Decimal? @db.Decimal(14, 3)
+  quantityAfter  Decimal? @db.Decimal(14, 3)
+
+  returnBatchId String? @unique
+
+  saleReturn SaleReturn @relation(fields: [returnId], references: [id], onDelete: Restrict)
+
+  saleItem SaleItem @relation(fields: [saleItemId, productId], references: [id, productId], onDelete: Restrict)
+
+  allocation SaleItemBatchAllocation @relation(fields: [allocationId, productId], references: [id, productId], onDelete: Restrict)
+
+  originalBatch ProductBatch @relation("SaleReturnOriginalBatch", fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
+
+  returnBatch ProductBatch? @relation("SaleReturnCreatedBatch", fields: [returnBatchId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([returnId, allocationId])
+  @@index([allocationId])
+  @@index([saleItemId])
+  @@index([productId])
+  @@index([productBatchId])
+}
+
+model ReturnRefund {
+  id String @id @default(uuid())
+
+  returnId String
+
+  method PaymentMethod
+  amount Decimal       @db.Decimal(16, 2)
+
+  referenceNumber String?
+  notes           String?
+
+  paidById String
+  paidAt   DateTime @default(now())
+
+  saleReturn SaleReturn @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  paidBy     User       @relation("ReturnRefundPaidBy", fields: [paidById], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([returnId, paidAt])
+  @@index([method, paidAt])
+  @@index([paidById, paidAt])
+}
+
+// --------------------------------------------------
+// CUSTOMER PRODUCT DEMAND
+// --------------------------------------------------
+
+model ProductDemandRequest {
+  id                String   @id @default(uuid())
+  productName       String   @db.VarChar(150)
+  strength          String?  @db.VarChar(80)
+  dosageForm        String?  @db.VarChar(80)
+  brandName         String?  @db.VarChar(120)
+  normalizedKey     String   @db.VarChar(512)
+  requestedQuantity Decimal? @db.Decimal(14, 3)
+  quantityUnit      String?  @db.VarChar(40)
+  notes             String?  @db.VarChar(500)
+
+  requestedById String
+  requestedBy   User     @relation("ProductDemandRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  requestedAt   DateTime @default(now())
+
+  @@index([requestedAt])
+  @@index([normalizedKey, requestedAt])
+  @@index([requestedById, requestedAt])
 }
