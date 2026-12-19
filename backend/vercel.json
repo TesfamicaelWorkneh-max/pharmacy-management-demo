@@ -1,7 +1,14 @@
+
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api"
+    }
+  ],
   "functions": {
-    "src/app.js": {
+    "api/index.js": {
       "includeFiles": "generated/prisma/**"
     }
   }
