@@ -37,6 +37,7 @@ export const app = express();
 const allowedOrigins = [
   "http://localhost:3000",
   "https://pharmacy-management-system-seven-coral.vercel.app",
+  "https://pharmacy-management-system-1ge55ntau-tesfamicaels-projects.vercel.app",
 ];
 app.use(helmet());
 
@@ -53,10 +54,6 @@ app.use(
     credentials: true,
   })
 );
-app.use(cors({
-  origin: "http://localhost:3000",
-  credentials: true,
-}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
