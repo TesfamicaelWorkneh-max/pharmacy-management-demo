@@ -34,7 +34,25 @@ import publicWebsiteAssetRoutes from "./modules/website-assets/website-asset.pub
 import imagekitRoutes from "./modules/imagekit/imagekit.routes.js";
 dotenv.config();
 export const app = express();
+const allowedOrigins = [
+  "http://localhost:3000",
+  "https://pharmacy-management-system-seven-coral.vercel.app",
+];
 app.use(helmet());
+
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+  })
+);
 app.use(cors({
   origin: "http://localhost:3000",
   credentials: true,
