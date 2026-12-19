@@ -4,9 +4,10 @@
   "description": "",
   "main": "src/server.js",
   "scripts": {
-    "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
-    "test": "node --test --test-concurrency=1 src/modules/stock/stock-receipt.validation.test.js src/modules/stock/stock-receipt.calculations.test.js src/modules/stock/stock-receipt.repository.test.js src/modules/stock/stock-receipt.service.test.js src/modules/inventory/inventory.service.test.js src/modules/stock/opening-balance.service.test.js src/modules/stock/stock-adjustment.validation.test.js src/modules/stock/stock-adjustment.repository.test.js src/modules/stock/stock-adjustment.service.test.js src/modules/stock/stock-write-off.validation.test.js src/modules/stock/stock-write-off.repository.test.js src/modules/stock/stock-write-off.service.test.js src/modules/sales-order/sales-order.validation.test.js src/modules/sales-order/sales-order.repository.test.js src/modules/sales-order/sales-order.service.test.js src/modules/payment/payment.service.test.js src/modules/checkout/checkout.calculations.test.js src/modules/checkout/checkout.repository.test.js src/modules/checkout/checkout.service.test.js src/modules/returns/returns.calculations.test.js src/modules/returns/returns.validation.test.js src/modules/returns/returns.service.test.js src/modules/reports/reports.calculations.test.js src/modules/reports/reports.service.test.js src/modules/product-requests/product-requests.validation.test.js src/modules/product-requests/product-requests.repository.test.js src/modules/product-requests/product-requests.service.test.js src/modules/suppliers/supplier.validation.test.js src/modules/suppliers/supplier.repository.test.js src/modules/suppliers/supplier.service.test.js src/modules/stock/supplier-payment.validation.test.js src/modules/stock/supplier-payment.service.test.js src/modules/stock/batch-price.service.test.js"
+  "dev": "nodemon src/server.js",
+  "start": "node src/server.js",
+  "postinstall": "prisma generate",
+  "test": "node --test --test-concurrency=1 ..."
   },
   "keywords": [],
   "author": "",
