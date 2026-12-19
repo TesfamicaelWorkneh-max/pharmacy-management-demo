@@ -19,16 +19,10 @@ export const getAllInventory = async (req, res, next) => {
   }
 };
 
-export const getInventoryByProductId = async (
-  req,
-  res,
-  next,
-) => {
+export const getInventoryByProductId = async (req, res, next) => {
   try {
     const inventory =
-      await inventoryService.getInventoryByProductId(
-        req.params.id,
-      );
+      await inventoryService.getInventoryByProductId(req.params.id);
 
     if (!inventory) {
       return res.status(404).json({
@@ -74,14 +68,9 @@ export const getInventoryBatchesByProductId = async (
   }
 };
 
-export const getInventorySummary = async (
-  req,
-  res,
-  next,
-) => {
+export const getInventorySummary = async (req, res, next) => {
   try {
-    const summary =
-      await inventoryService.getInventorySummary();
+    const summary = await inventoryService.getInventorySummary();
 
     res.status(200).json({
       status: "success",
@@ -93,14 +82,10 @@ export const getInventorySummary = async (
 };
 
 // --------------------------------------------------
-// VALUATION REPORTS
+// INVENTORY VALUATION
 // --------------------------------------------------
 
-export const getInventoryValuation = async (
-  req,
-  res,
-  next,
-) => {
+export const getInventoryValuation = async (req, res, next) => {
   try {
     const valuation =
       await inventoryService.getInventoryValuation();
@@ -120,13 +105,16 @@ export const getInventoryValuationByProduct = async (
   next,
 ) => {
   try {
-    const products =
-      await inventoryService.getInventoryValuationByProduct();
+    const report =
+      await inventoryService.getInventoryValuationByProduct(
+        req.query,
+      );
 
     res.status(200).json({
       status: "success",
-      results: products.length,
-      data: { products },
+      results: report.products.length,
+      pagination: report.pagination,
+      data: { products: report.products },
     });
   } catch (error) {
     next(error);
@@ -139,13 +127,16 @@ export const getInventoryValuationByCategory = async (
   next,
 ) => {
   try {
-    const categories =
-      await inventoryService.getInventoryValuationByCategory();
+    const report =
+      await inventoryService.getInventoryValuationByCategory(
+        req.query,
+      );
 
     res.status(200).json({
       status: "success",
-      results: categories.length,
-      data: { categories },
+      results: report.categories.length,
+      pagination: report.pagination,
+      data: { categories: report.categories },
     });
   } catch (error) {
     next(error);
@@ -158,13 +149,16 @@ export const getInventoryValuationByBatch = async (
   next,
 ) => {
   try {
-    const batches =
-      await inventoryService.getInventoryValuationByBatch();
+    const report =
+      await inventoryService.getInventoryValuationByBatch(
+        req.query,
+      );
 
     res.status(200).json({
       status: "success",
-      results: batches.length,
-      data: { batches },
+      results: report.batches.length,
+      pagination: report.pagination,
+      data: { batches: report.batches },
     });
   } catch (error) {
     next(error);
@@ -175,38 +169,36 @@ export const getInventoryValuationByBatch = async (
 // OPERATIONAL REPORTS
 // --------------------------------------------------
 
-export const getLowStockReport = async (
-  req,
-  res,
-  next,
-) => {
+export const getLowStockReport = async (req, res, next) => {
   try {
-    const products =
-      await inventoryService.getLowStockReport();
+    const report =
+      await inventoryService.getLowStockReport(req.query);
 
     res.status(200).json({
       status: "success",
-      results: products.length,
-      data: { products },
+      results: report.products.length,
+      pagination: report.pagination,
+      data: {
+        products: report.products,
+        summary: report.summary,
+        categories: report.categories,
+      },
     });
   } catch (error) {
     next(error);
   }
 };
 
-export const getExpiryReport = async (
-  req,
-  res,
-  next,
-) => {
+export const getExpiryReport = async (req, res, next) => {
   try {
-    const batches =
+    const report =
       await inventoryService.getExpiryReport(req.query);
 
     res.status(200).json({
       status: "success",
-      results: batches.length,
-      data: { batches },
+      results: report.batches.length,
+      pagination: report.pagination,
+      data: { batches: report.batches },
     });
   } catch (error) {
     next(error);
@@ -219,13 +211,16 @@ export const getQuarantinedStockReport = async (
   next,
 ) => {
   try {
-    const batches =
-      await inventoryService.getQuarantinedStockReport();
+    const report =
+      await inventoryService.getQuarantinedStockReport(
+        req.query,
+      );
 
     res.status(200).json({
       status: "success",
-      results: batches.length,
-      data: { batches },
+      results: report.batches.length,
+      pagination: report.pagination,
+      data: { batches: report.batches },
     });
   } catch (error) {
     next(error);
@@ -236,19 +231,16 @@ export const getQuarantinedStockReport = async (
 // STOCK MOVEMENT REPORTS
 // --------------------------------------------------
 
-export const getAllStockMovements = async (
-  req,
-  res,
-  next,
-) => {
+export const getAllStockMovements = async (req, res, next) => {
   try {
-    const movements =
-      await inventoryService.getAllStockMovements();
+    const report =
+      await inventoryService.getAllStockMovements(req.query);
 
     res.status(200).json({
       status: "success",
-      results: movements.length,
-      data: { movements },
+      results: report.movements.length,
+      pagination: report.pagination,
+      data: { movements: report.movements },
     });
   } catch (error) {
     next(error);
@@ -262,9 +254,7 @@ export const getStockMovementReport = async (
 ) => {
   try {
     const report =
-      await inventoryService.getStockMovementReport(
-        req.query,
-      );
+      await inventoryService.getStockMovementReport(req.query);
 
     res.status(200).json({
       status: "success",
@@ -284,9 +274,7 @@ export const getStockMovementSummary = async (
 ) => {
   try {
     const summary =
-      await inventoryService.getStockMovementSummary(
-        req.query,
-      );
+      await inventoryService.getStockMovementSummary(req.query);
 
     res.status(200).json({
       status: "success",
@@ -298,7 +286,7 @@ export const getStockMovementSummary = async (
 };
 
 // --------------------------------------------------
-// ADJUSTMENT AND WRITE-OFF REPORTS
+// STOCK ADJUSTMENT REPORT
 // --------------------------------------------------
 
 export const getStockAdjustmentReport = async (
@@ -322,6 +310,10 @@ export const getStockAdjustmentReport = async (
     next(error);
   }
 };
+
+// --------------------------------------------------
+// STOCK WRITE-OFF REPORT
+// --------------------------------------------------
 
 export const getStockWriteOffReport = async (
   req,

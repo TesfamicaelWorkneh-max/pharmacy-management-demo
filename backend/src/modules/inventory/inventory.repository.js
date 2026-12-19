@@ -114,7 +114,79 @@ export const findAllInventoryProducts = async (db = prisma) => {
     select: inventoryProductSelect,
   });
 };
+// --------------------------------------------------
+// PAGINATED INVENTORY VALUATION QUERIES
+// --------------------------------------------------
 
+export const findInventoryValuationProducts = async (
+  { where, skip, take },
+  db = prisma,
+) => {
+  const [products, total] = await Promise.all([
+    db.product.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [
+        { name: "asc" },
+        { id: "asc" },
+      ],
+      select: inventoryProductSelect,
+    }),
+
+    db.product.count({ where }),
+  ]);
+
+  return { products, total };
+};
+
+export const findInventoryValuationBatches = async (
+  { where, skip, take },
+  db = prisma,
+) => {
+  const [batches, total] = await Promise.all([
+    db.productBatch.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [
+        { product: { name: "asc" } },
+        { expiryDate: "asc" },
+        { receivedAt: "asc" },
+        { id: "asc" },
+      ],
+      select: {
+        id: true,
+        productId: true,
+        batchNumber: true,
+        status: true,
+        expiryDate: true,
+        remainingQuantity: true,
+        purchasePrice: true,
+
+        product: {
+          select: {
+            id: true,
+            name: true,
+            sku: true,
+            isActive: true,
+
+            units: {
+              select: {
+                isActive: true,
+                isSellable: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+
+    db.productBatch.count({ where }),
+  ]);
+
+  return { batches, total };
+};
 export const findInventoryProductById = async (
   productId,
   db = prisma,
@@ -218,7 +290,36 @@ export const findStockMovements = async (
 
   return { movements, total };
 };
+export const getStockMovementDirectionCounts = async (
+  where = {},
+  db = prisma,
+) => {
+  const [positiveMovements, negativeMovements] =
+    await Promise.all([
+      db.stockMovement.count({
+        where: {
+          ...where,
+          quantityDelta: {
+            gt: 0,
+          },
+        },
+      }),
 
+      db.stockMovement.count({
+        where: {
+          ...where,
+          quantityDelta: {
+            lt: 0,
+          },
+        },
+      }),
+    ]);
+
+  return {
+    positiveMovements,
+    negativeMovements,
+  };
+};
 export const groupStockMovementsByType = async (
   where = {},
   db = prisma,
@@ -351,4 +452,67 @@ export const findStockWriteOffs = async (
   ]);
 
   return { writeOffs, total };
+};
+// --------------------------------------------------
+// INVENTORY CATEGORIES
+// --------------------------------------------------
+
+export const findAllInventoryCategories = async (db = prisma) => {
+  return db.category.findMany({
+    orderBy: {
+      name: "asc",
+    },
+    select: {
+      id: true,
+      name: true,
+      isActive: true,
+      productProfile: true,
+    },
+  });
+};
+// --------------------------------------------------
+// EXPIRY NOTIFICATION DATA
+// --------------------------------------------------
+
+export const findExpiryNotificationBatches = async (db = prisma) => {
+  return db.productBatch.findMany({
+    where: {
+      status: {
+        in: ["ACTIVE", "EXPIRED"],
+      },
+      remainingQuantity: {
+        gt: 0,
+      },
+      expiryDate: {
+        not: null,
+      },
+    },
+    select: {
+      id: true,
+      productId: true,
+      batchNumber: true,
+      status: true,
+      expiryDate: true,
+      remainingQuantity: true,
+      product: {
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+        },
+      },
+    },
+  });
+};
+
+export const findActiveManagers = async (db = prisma) => {
+  return db.user.findMany({
+    where: {
+      role: "MANAGER",
+      isActive: true,
+    },
+    select: {
+      id: true,
+    },
+  });
 };

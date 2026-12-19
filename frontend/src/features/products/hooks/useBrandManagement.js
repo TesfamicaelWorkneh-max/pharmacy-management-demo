@@ -1,9 +1,14 @@
 
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import {
+  getPaginatedBrands,
   createBrand,
   updateBrand,
   activateBrand,
@@ -13,12 +18,51 @@ import {
 import { productReferenceKeys } from "./useProductReferences";
 
 // --------------------------------------------------
+// QUERY KEYS
+// --------------------------------------------------
+
+export const brandManagementKeys = {
+  all: ["brand-management"],
+
+  lists: () => [
+    ...brandManagementKeys.all,
+    "list",
+  ],
+
+  list: (params = {}) => [
+    ...brandManagementKeys.lists(),
+    params,
+  ],
+};
+
+// --------------------------------------------------
+// PAGINATED BRAND QUERY
+// --------------------------------------------------
+
+export function usePaginatedBrands(params = {}) {
+  return useQuery({
+    queryKey: brandManagementKeys.list(params),
+
+    queryFn: ({ signal }) =>
+      getPaginatedBrands(params, signal),
+
+    placeholderData: (previousData) => previousData,
+
+    staleTime: 30 * 1000,
+  });
+}
+
+// --------------------------------------------------
 // CACHE INVALIDATION
 // --------------------------------------------------
 
 function invalidateBrandReferences(queryClient) {
   queryClient.invalidateQueries({
     queryKey: productReferenceKeys.all,
+  });
+
+  queryClient.invalidateQueries({
+    queryKey: brandManagementKeys.all,
   });
 
   queryClient.invalidateQueries({

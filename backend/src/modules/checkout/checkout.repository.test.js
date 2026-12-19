@@ -161,7 +161,6 @@ const cleanupTestReceipts = async (receiptIds) => {
           in: receiptIds,
         },
       },
-
       select: {
         id: true,
       },
@@ -175,7 +174,6 @@ const cleanupTestReceipts = async (receiptIds) => {
           in: itemIds,
         },
       },
-
       select: {
         id: true,
       },
@@ -269,8 +267,7 @@ const cleanupTestReceipts = async (receiptIds) => {
   });
 };
 
-// Creates real inventory using the stock receipt workflow.
-// Every receipt and batch has a unique test identifier.
+// Creates real inventory using the two-stage stock receipt workflow.
 const createTestInventory = async ({
   expiryDays = [30],
 } = {}) => {
@@ -282,11 +279,15 @@ const createTestInventory = async ({
   const receiptIds = [];
 
   try {
-    const receivedAt = new Date();
+    const receivedAt = getAddisAbabaDate();
 
     for (const days of expiryDays) {
       const token = generateTestToken();
       const batchNumber = `CHECKOUT-REPOSITORY-${token}`;
+
+      // --------------------------------------------------
+      // STAGE 1: CREATE PURCHASE REQUEST
+      // --------------------------------------------------
 
       const receipt = await stockReceiptService.createStockReceipt(
         {
@@ -296,23 +297,9 @@ const createTestInventory = async ({
           items: [
             {
               productId: PRODUCT_ID,
-              batchNumber,
-
               purchaseUnitId: purchaseUnit.id,
-
-              receivedQuantity: "10.000",
-              purchasePricePerPurchaseUnit: "100.00",
-
-              expiryDate: addDays(receivedAt, days),
-
+              requestedQuantity: "10.000",
               notes: "Temporary checkout repository test fixture",
-
-              unitPrices: [
-                {
-                  productUnitId: baseUnit.id,
-                  sellingPrice: "15.00",
-                },
-              ],
             },
           ],
         },
@@ -320,6 +307,53 @@ const createTestInventory = async ({
       );
 
       receiptIds.push(receipt.id);
+
+      // --------------------------------------------------
+      // STAGE 2: RECORD ACTUAL DELIVERY
+      // --------------------------------------------------
+
+      await stockReceiptService.updateStockReceipt(receipt.id, {
+        supplierInvoiceNumber: `CHECKOUT-INV-${token}`,
+        receivedAt,
+
+        items: [
+          {
+            productId: PRODUCT_ID,
+            purchaseUnitId: purchaseUnit.id,
+
+            requestedQuantity: "10.000",
+            receivedQuantity: "10.000",
+
+            batchNumber,
+            purchasePricePerPurchaseUnit: "100.00",
+
+            expiryDate: addDays(receivedAt, days),
+
+            notes: "Temporary checkout repository test fixture",
+
+            unitPrices: [
+              {
+                productUnitId: baseUnit.id,
+                sellingPrice: "15.00",
+              },
+            ],
+          },
+        ],
+      });
+
+      // Refetch the complete receipt after updating,
+      // matching the frontend's query-refetch behavior.
+      const updatedReceipt =
+        await stockReceiptService.getStockReceiptById(
+          receipt.id
+        );
+
+      assert.equal(updatedReceipt.status, "DRAFT");
+      assert.equal(updatedReceipt.items.length, 1);
+
+      // --------------------------------------------------
+      // STAGE 3: POST COMPLETED DELIVERY
+      // --------------------------------------------------
 
       await stockReceiptService.postStockReceipt(
         receipt.id,
@@ -333,7 +367,6 @@ const createTestInventory = async ({
           in: receiptIds,
         },
       },
-
       select: {
         id: true,
       },
@@ -347,7 +380,6 @@ const createTestInventory = async ({
           in: itemIds,
         },
       },
-
       select: {
         id: true,
         batchNumber: true,
@@ -537,7 +569,6 @@ test("locks eligible product batches without changing inventory", async () => {
           in: lockedBatchIds,
         },
       },
-
       select: {
         id: true,
         remainingQuantity: true,
@@ -575,7 +606,6 @@ test("loads a sales order with seller, cashier, product and unit details", async
         where: {
           id: MANAGER_ID,
         },
-
         select: {
           id: true,
           isActive: true,

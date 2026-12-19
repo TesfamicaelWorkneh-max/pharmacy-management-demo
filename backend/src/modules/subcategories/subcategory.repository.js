@@ -69,7 +69,81 @@ export const findAllSubcategories = async (
     ],
   });
 };
+export const findAllSubcategoriesPaginated = async (
+  {
+    skip,
+    take,
+    categoryId,
+    search,
+    status,
+  },
+  db = prisma,
+) => {
+  const where = {};
 
+  if (categoryId) {
+    where.categoryId = categoryId;
+  }
+
+  if (search) {
+    where.OR = [
+      {
+        name: {
+          contains: search,
+          mode: "insensitive",
+        },
+      },
+      {
+        category: {
+          name: {
+            contains: search,
+            mode: "insensitive",
+          },
+        },
+      },
+    ];
+  }
+
+  if (status === "ACTIVE") {
+    where.isActive = true;
+  } else if (status === "INACTIVE") {
+    where.isActive = false;
+  }
+
+  const [subcategories, totalRecords] = await Promise.all([
+    db.subcategory.findMany({
+      where,
+      skip,
+      take,
+      include: {
+        category: {
+          select: {
+            id: true,
+            name: true,
+            isActive: true,
+          },
+        },
+        _count: {
+          select: {
+            products: true,
+          },
+        },
+      },
+      orderBy: [
+        { category: { name: "asc" } },
+        { name: "asc" },
+        { id: "asc" },
+      ],
+    }),
+
+    db.subcategory.count({ where }),
+  ]);
+
+  return {
+    subcategories,
+    totalRecords,
+  };
+};
 // --------------------------------------------------
 // GET SUBCATEGORY BY ID
 // --------------------------------------------------

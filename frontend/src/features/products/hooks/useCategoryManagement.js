@@ -4,7 +4,10 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import {
+  getAllCategories,
+  getPaginatedCategories,
   getAllSubcategories,
+  getPaginatedSubcategories,
   createCategory,
   updateCategory,
   activateCategory,
@@ -23,21 +26,95 @@ import { productReferenceKeys } from "./useProductReferences";
 
 export const categoryManagementKeys = {
   all: ["category-management"],
+
+  categories: () => [
+    ...categoryManagementKeys.all,
+    "categories",
+  ],
+
+  categoryLists: () => [
+    ...categoryManagementKeys.categories(),
+    "list",
+  ],
+
+  categoryList: (params = {}) => [
+    ...categoryManagementKeys.categoryLists(),
+    params,
+  ],
+
+  categoryOptions: () => [
+    ...categoryManagementKeys.categories(),
+    "options",
+  ],
+
   subcategories: () => [
     ...categoryManagementKeys.all,
     "subcategories",
   ],
+
+  subcategoryLists: () => [
+    ...categoryManagementKeys.subcategories(),
+    "list",
+  ],
+
+  subcategoryList: (params = {}) => [
+    ...categoryManagementKeys.subcategoryLists(),
+    params,
+  ],
+
+  subcategoryOptions: () => [
+    ...categoryManagementKeys.subcategories(),
+    "options",
+  ],
 };
 
 // --------------------------------------------------
-// SUBCATEGORY QUERY
+// CATEGORY LOOKUP QUERY
+// --------------------------------------------------
+
+export function useAllCategories() {
+  return useQuery({
+    queryKey: categoryManagementKeys.categoryOptions(),
+    queryFn: ({ signal }) => getAllCategories(signal),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+// --------------------------------------------------
+// PAGINATED CATEGORY QUERY
+// --------------------------------------------------
+
+export function usePaginatedCategories(params = {}) {
+  return useQuery({
+    queryKey: categoryManagementKeys.categoryList(params),
+    queryFn: ({ signal }) => getPaginatedCategories(params, signal),
+    placeholderData: (previousData) => previousData,
+    staleTime: 30 * 1000,
+  });
+}
+
+// --------------------------------------------------
+// SUBCATEGORY LOOKUP QUERY
 // --------------------------------------------------
 
 export function useAllSubcategories() {
   return useQuery({
-    queryKey: categoryManagementKeys.subcategories(),
+    queryKey: categoryManagementKeys.subcategoryOptions(),
     queryFn: ({ signal }) => getAllSubcategories(signal),
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+// --------------------------------------------------
+// PAGINATED SUBCATEGORY QUERY
+// --------------------------------------------------
+
+export function usePaginatedSubcategories(params = {}) {
+  return useQuery({
+    queryKey: categoryManagementKeys.subcategoryList(params),
+    queryFn: ({ signal }) => getPaginatedSubcategories(params, signal),
+    placeholderData: (previousData) => previousData,
+    staleTime: 30 * 1000,
   });
 }
 

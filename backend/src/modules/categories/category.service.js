@@ -1,3 +1,4 @@
+
 import { prisma } from "../../config/database.js";
 import * as categoryRepository from "./category.repository.js";
 import AppError from "../../utils/appError.js";
@@ -8,6 +9,27 @@ import AppError from "../../utils/appError.js";
 
 const runTransaction = async (callback) => {
   return prisma.$transaction(async (tx) => callback(tx));
+};
+
+// --------------------------------------------------
+// PAGINATION HELPERS
+// --------------------------------------------------
+
+const parsePositiveInteger = (value, fallback, fieldName) => {
+  if (value === undefined || value === "") {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new AppError(
+      `${fieldName} must be a positive integer.`,
+      400
+    );
+  }
+
+  return parsed;
 };
 
 // --------------------------------------------------
@@ -36,8 +58,64 @@ export const createCategory = async (data) => {
 // GET ALL CATEGORIES
 // --------------------------------------------------
 
-export const getAllCategories = async () => {
-  return categoryRepository.findAll();
+export const getAllCategories = async (filters = {}) => {
+  // Preserve the original lookup response for existing
+  // product forms and other callers that don't request pagination.
+  const paginationRequested =
+    filters.page !== undefined ||
+    filters.limit !== undefined ||
+    filters.search !== undefined ||
+    filters.status !== undefined;
+
+  if (!paginationRequested) {
+    return categoryRepository.findAll();
+  }
+
+  const page = parsePositiveInteger(filters.page, 1, "Page");
+
+  const limit = parsePositiveInteger(filters.limit, 10, "Limit");
+
+  if (limit > 100) {
+    throw new AppError("Limit cannot exceed 100.", 400);
+  }
+
+  const search =
+    typeof filters.search === "string"
+      ? filters.search.trim()
+      : "";
+
+  const status = filters.status || "ALL";
+
+  const allowedStatuses = ["ALL", "ACTIVE", "INACTIVE"];
+
+  if (!allowedStatuses.includes(status)) {
+    throw new AppError("Invalid category status filter.", 400);
+  }
+
+  const result = await categoryRepository.findAllPaginated({
+    page,
+    limit,
+    search,
+    status,
+  });
+
+  // If records were removed while the user was on a later page,
+  // return the last valid page instead of an empty result.
+  const validPage = Math.min(
+    page,
+    Math.max(result.pagination.totalPages, 1)
+  );
+
+  if (validPage !== page) {
+    return categoryRepository.findAllPaginated({
+      page: validPage,
+      limit,
+      search,
+      status,
+    });
+  }
+
+  return result;
 };
 
 // --------------------------------------------------
@@ -194,16 +272,6 @@ export const activateCategory = async (id) => {
 // --------------------------------------------------
 // SOFT DELETE CATEGORY
 // --------------------------------------------------
-
-/**
- * Categories are not permanently deleted.
- *
- * Deactivation preserves:
- * - Existing products
- * - Subcategories
- * - Inventory relationships
- * - Historical reporting references
- */
 export const deleteCategory = async (id) => {
   return deactivateCategory(id);
 };

@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect } from "react";
@@ -18,12 +17,7 @@ export default function DashboardPage() {
   }, [loading, user, router]);
 
   if (loading || !user) {
-    return (
-      <main className="loading-screen">
-        <div className="loader" />
-        <p>Verifying your account...</p>
-      </main>
-    );
+    return null;
   }
 
   return <DashboardLayout />;

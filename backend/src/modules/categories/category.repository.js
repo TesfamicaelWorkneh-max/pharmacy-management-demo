@@ -2,25 +2,31 @@
 import { prisma } from "../../config/database.js";
 
 // --------------------------------------------------
+// SHARED CATEGORY INCLUDE
+// --------------------------------------------------
+
+const categoryInclude = {
+  _count: {
+    select: {
+      products: true,
+      subcategories: true,
+    },
+  },
+};
+
+// --------------------------------------------------
 // CREATE CATEGORY
 // --------------------------------------------------
 
 export const create = async (data, db = prisma) => {
   return db.category.create({
     data,
-    include: {
-      _count: {
-        select: {
-          products: true,
-          subcategories: true,
-        },
-      },
-    },
+    include: categoryInclude,
   });
 };
 
 // --------------------------------------------------
-// GET ALL CATEGORIES
+// GET ALL CATEGORIES (LOOKUP)
 // --------------------------------------------------
 
 export const findAll = async (db = prisma) => {
@@ -28,15 +34,79 @@ export const findAll = async (db = prisma) => {
     orderBy: {
       name: "asc",
     },
-    include: {
-      _count: {
-        select: {
-          products: true,
-          subcategories: true,
+    include: categoryInclude,
+  });
+};
+
+// --------------------------------------------------
+// GET PAGINATED CATEGORIES
+// --------------------------------------------------
+
+export const findAllPaginated = async (
+  { page, limit, search, status },
+  db = prisma
+) => {
+  const where = {};
+
+  if (search) {
+    where.OR = [
+      {
+        name: {
+          contains: search,
+          mode: "insensitive",
         },
       },
+      {
+        description: {
+          contains: search,
+          mode: "insensitive",
+        },
+      },
+    ];
+  }
+
+  if (status === "ACTIVE") {
+    where.isActive = true;
+  } else if (status === "INACTIVE") {
+    where.isActive = false;
+  }
+
+  const skip = (page - 1) * limit;
+
+  const [categories, totalRecords] = await Promise.all([
+    db.category.findMany({
+      where,
+      skip,
+      take: limit,
+      orderBy: [
+        {
+          name: "asc",
+        },
+        {
+          id: "asc",
+        },
+      ],
+      include: categoryInclude,
+    }),
+
+    db.category.count({
+      where,
+    }),
+  ]);
+
+  const totalPages = Math.ceil(totalRecords / limit);
+
+  return {
+    categories,
+    pagination: {
+      page,
+      limit,
+      totalRecords,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
     },
-  });
+  };
 };
 
 // --------------------------------------------------
@@ -102,14 +172,7 @@ export const update = async (id, data, db = prisma) => {
   return db.category.update({
     where: { id },
     data,
-    include: {
-      _count: {
-        select: {
-          products: true,
-          subcategories: true,
-        },
-      },
-    },
+    include: categoryInclude,
   });
 };
 

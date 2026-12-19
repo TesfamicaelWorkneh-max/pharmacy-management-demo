@@ -40,33 +40,196 @@ const createDecimalSchema = ({
     );
 };
 
-// Decimal(14, 3): 11 integer digits, 3 decimal places.
+// Decimal(14, 3)
 const quantitySchema = createDecimalSchema({
   maxIntegerDigits: 11,
   maxDecimalPlaces: 3,
   positive: true,
 });
 
-// Decimal(12, 2): 10 integer digits, 2 decimal places.
+// Decimal(12, 2)
 const priceSchema = createDecimalSchema({
   maxIntegerDigits: 10,
   maxDecimalPlaces: 2,
   positive: true,
 });
 
-// Decimal(16, 2): 14 integer digits, 2 decimal places.
-// Used for VAT, transportation, other charges and discount.
+// Decimal(16, 2)
 const invoiceAmountSchema = createDecimalSchema({
   maxIntegerDigits: 14,
   maxDecimalPlaces: 2,
 });
 
 // --------------------------------------------------
-// SHARED RECEIPT FIELDS
+// RECEIPT FINANCIAL FIELDS
 // --------------------------------------------------
 
-const receiptFieldsSchema = z.object({
+const receiptFinancialFieldsSchema = z.object({
+  vatAmount: invoiceAmountSchema.optional(),
+
+  transportationCost: invoiceAmountSchema.optional(),
+
+  otherCharges: invoiceAmountSchema.optional(),
+
+  discountAmount: invoiceAmountSchema.optional(),
+}).strict();
+
+// --------------------------------------------------
+// PURCHASE REQUEST ITEM
+// --------------------------------------------------
+
+const purchaseRequestItemSchema = z.object({
+  productId: z.string().uuid("Invalid product ID."),
+
+  requestedQuantity: quantitySchema,
+
+  purchaseUnitId: z.string().uuid(
+    "Invalid purchase unit ID."
+  ),
+
+  notes: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional(),
+}).strict();
+
+// --------------------------------------------------
+// SELLING PRICE
+// --------------------------------------------------
+
+const unitPriceSchema = z.object({
+  productUnitId: z.string().uuid(
+    "Invalid product unit ID."
+  ),
+
+  sellingPrice: priceSchema,
+}).strict();
+
+// --------------------------------------------------
+// UPDATE RECEIPT ITEM
+// --------------------------------------------------
+
+const updateReceiptItemSchema = purchaseRequestItemSchema
+  .extend({
+    batchNumber: z
+      .string()
+      .trim()
+      .min(1, "Manufacturer batch number is required.")
+      .max(100)
+      .nullable()
+      .optional(),
+
+    receivedQuantity: quantitySchema.nullable().optional(),
+
+    purchasePricePerPurchaseUnit:
+      priceSchema.nullable().optional(),
+
+    // Some products may legitimately have no expiry date.
+    expiryDate: z.coerce.date().nullable().optional(),
+
+    unitPrices: z
+      .array(unitPriceSchema)
+      .min(1, "At least one selling price is required.")
+      .optional(),
+  })
+  .strict()
+  .superRefine((item, ctx) => {
+    const hasReceivingData =
+      item.batchNumber !== undefined ||
+      item.receivedQuantity !== undefined ||
+      item.purchasePricePerPurchaseUnit !== undefined ||
+      item.expiryDate !== undefined ||
+      item.unitPrices !== undefined;
+
+    // Request-only updates are allowed.
+    if (!hasReceivingData) return;
+
+    // Once receiving information is supplied for an item,
+    // its required receiving fields must be supplied together.
+
+    if (!item.batchNumber?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Manufacturer batch number is required.",
+        path: ["batchNumber"],
+      });
+    }
+
+    if (
+      item.receivedQuantity === undefined ||
+      item.receivedQuantity === null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Actual received quantity is required.",
+        path: ["receivedQuantity"],
+      });
+    }
+
+    if (
+      item.purchasePricePerPurchaseUnit === undefined ||
+      item.purchasePricePerPurchaseUnit === null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Purchase price is required.",
+        path: ["purchasePricePerPurchaseUnit"],
+      });
+    }
+
+    if (
+      !item.unitPrices ||
+      item.unitPrices.length === 0
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "At least one selling price is required.",
+        path: ["unitPrices"],
+      });
+    }
+
+    // Prevent duplicate selling-price units.
+    if (item.unitPrices) {
+      const unitIds = item.unitPrices.map(
+        (unitPrice) => unitPrice.productUnitId
+      );
+
+      if (new Set(unitIds).size !== unitIds.length) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Duplicate selling-price units are not allowed.",
+          path: ["unitPrices"],
+        });
+      }
+    }
+  });
+
+// --------------------------------------------------
+// CREATE STOCK RECEIPT PURCHASE REQUEST
+// --------------------------------------------------
+
+export const createStockReceiptSchema = z.object({
   supplierId: z.string().uuid("Invalid supplier ID."),
+
+  items: z
+    .array(purchaseRequestItemSchema)
+    .min(
+      1,
+      "A purchase request must contain at least one item."
+    ),
+}).strict();
+
+// --------------------------------------------------
+// UPDATE DRAFT STOCK RECEIPT
+// --------------------------------------------------
+
+export const updateStockReceiptSchema = z.object({
+  supplierId: z.string().uuid(
+    "Invalid supplier ID."
+  ).optional(),
 
   supplierInvoiceNumber: z
     .string()
@@ -76,82 +239,30 @@ const receiptFieldsSchema = z.object({
     .nullable()
     .optional(),
 
-  vatAmount: invoiceAmountSchema.optional(),
-
-  transportationCost: invoiceAmountSchema.optional(),
-
-  otherCharges: invoiceAmountSchema.optional(),
-
-  discountAmount: invoiceAmountSchema.optional(),
-
   receivedAt: z.coerce.date().optional(),
-}).strict();
 
-// --------------------------------------------------
-// RECEIPT ITEM
-// --------------------------------------------------
+  ...receiptFinancialFieldsSchema.shape,
 
-const receiptItemSchema = z.object({
-  productId: z.string().uuid("Invalid product ID."),
-
-  batchNumber: z
-    .string()
-    .trim()
-    .min(1, "Manufacturer batch number is required.")
-    .max(100),
-
-  purchaseUnitId: z.string().uuid("Invalid purchase unit ID."),
-
-  receivedQuantity: quantitySchema,
-
-  purchasePricePerPurchaseUnit: priceSchema,
-
-  expiryDate: z.coerce.date().nullable().optional(),
-
-  notes: z.string().trim().max(500).nullable().optional(),
-
-  unitPrices: z
-    .array(
-      z.object({
-        productUnitId: z.string().uuid(
-          "Invalid product unit ID."
-        ),
-
-        sellingPrice: priceSchema,
-      }).strict()
+  items: z
+    .array(updateReceiptItemSchema)
+    .min(
+      1,
+      "A stock receipt must contain at least one item."
     )
-    .min(1, "At least one selling price is required."),
-}).strict().superRefine((item, ctx) => {
-  // A product unit can only have one selling price per receipt item.
-  const unitIds = item.unitPrices.map(
-    (unitPrice) => unitPrice.productUnitId
+    .optional(),
+})
+  .strict()
+  .refine(
+    (data) => Object.keys(data).length > 0,
+    {
+      message: "At least one field must be provided.",
+    }
   );
 
-  if (new Set(unitIds).size !== unitIds.length) {
-    ctx.addIssue({
-      code: "custom",
-      message: "Duplicate selling-price units are not allowed.",
-      path: ["unitPrices"],
-    });
-  }
-
-  // Purchase-unit and selling-unit relationships are checked
-  // against the database in the service layer.
-});
-
 // --------------------------------------------------
-// CREATE RECEIPT
+// PAYMENT AMOUNT
 // --------------------------------------------------
 
-export const createStockReceiptSchema = receiptFieldsSchema.extend({
-  items: z
-    .array(receiptItemSchema)
-    .min(1, "A stock receipt must contain at least one item."),
-}).strict();
-
-// --------------------------------------------------
-// UPDATE DRAFT RECEIPT
-// --------------------------------------------------
 const paymentAmountSchema = z
   .union([z.string(), z.number().finite()])
   .transform((value) => String(value).trim())
@@ -211,40 +322,27 @@ export const createSupplierPaymentSchema = z
   .strict();
 
 // --------------------------------------------------
-// VALIDATE CREATE PAYMENT
-// --------------------------------------------------
-
-
-export const updateStockReceiptSchema = receiptFieldsSchema
-  .partial()
-  .extend({
-    items: z
-      .array(receiptItemSchema)
-      .min(1, "A stock receipt must contain at least one item.")
-      .optional(),
-  })
-  .strict()
-  .refine(
-    (data) => Object.keys(data).length > 0,
-    {
-      message: "At least one field must be provided.",
-    }
-  );
-
-// --------------------------------------------------
 // RECEIPT ID
 // --------------------------------------------------
 
 export const stockReceiptIdSchema = z.object({
-  receiptId: z.string().uuid("Invalid stock receipt ID."),
+  receiptId: z.string().uuid(
+    "Invalid stock receipt ID."
+  ),
 }).strict();
 
 // --------------------------------------------------
 // VALIDATION MIDDLEWARE
 // --------------------------------------------------
 
-export const validateCreateStockReceipt = (req, res, next) => {
-  const result = createStockReceiptSchema.safeParse(req.body);
+export const validateCreateStockReceipt = (
+  req,
+  res,
+  next
+) => {
+  const result = createStockReceiptSchema.safeParse(
+    req.body
+  );
 
   if (!result.success) {
     return res.status(400).json({
@@ -258,8 +356,14 @@ export const validateCreateStockReceipt = (req, res, next) => {
   next();
 };
 
-export const validateUpdateStockReceipt = (req, res, next) => {
-  const result = updateStockReceiptSchema.safeParse(req.body);
+export const validateUpdateStockReceipt = (
+  req,
+  res,
+  next
+) => {
+  const result = updateStockReceiptSchema.safeParse(
+    req.body
+  );
 
   if (!result.success) {
     return res.status(400).json({
@@ -273,8 +377,14 @@ export const validateUpdateStockReceipt = (req, res, next) => {
   next();
 };
 
-export const validateStockReceiptId = (req, res, next) => {
-  const result = stockReceiptIdSchema.safeParse(req.params);
+export const validateStockReceiptId = (
+  req,
+  res,
+  next
+) => {
+  const result = stockReceiptIdSchema.safeParse(
+    req.params
+  );
 
   if (!result.success) {
     return res.status(400).json({
@@ -286,6 +396,7 @@ export const validateStockReceiptId = (req, res, next) => {
 
   next();
 };
+
 export const validateCreateSupplierPayment = (
   req,
   res,

@@ -54,7 +54,44 @@ const lockCategoriesInOrder = async (categoryIds, tx) => {
     await categoryRepository.lockCategory(categoryId, tx);
   }
 };
+const hasPaginationFilters = (filters = {}) => {
+  return (
+    filters.page !== undefined ||
+    filters.limit !== undefined ||
+    filters.search !== undefined ||
+    filters.status !== undefined
+  );
+};
 
+const parsePositiveInteger = (value, field, fallback) => {
+  if (value === undefined || value === "") {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new AppError(
+      `${field} must be a positive integer.`,
+      400
+    );
+  }
+
+  return parsed;
+};
+
+const validateSubcategoryStatus = (status) => {
+  const normalizedStatus = status?.toUpperCase() || "ALL";
+
+  if (!["ALL", "ACTIVE", "INACTIVE"].includes(normalizedStatus)) {
+    throw new AppError(
+      "Status must be ALL, ACTIVE, or INACTIVE.",
+      400
+    );
+  }
+
+  return normalizedStatus;
+};
 // --------------------------------------------------
 // VALIDATE ACTIVE CATEGORY
 // --------------------------------------------------
@@ -139,22 +176,96 @@ export const createSubcategory = async ({ name, categoryId }) => {
 // GET ALL SUBCATEGORIES
 // --------------------------------------------------
 
-export const getAllSubcategories = async ({ categoryId } = {}) => {
+
+
+
+// --------------------------------------------------
+// GET ALL SUBCATEGORIES
+// --------------------------------------------------
+
+export const getAllSubcategories = async (filters = {}) => {
+  const { categoryId } = filters;
+
+  // Preserve category existence validation.
   if (categoryId) {
     const category =
-      await subcategoryRepository.findCategoryById(
-        categoryId
-      );
+      await subcategoryRepository.findCategoryById(categoryId);
 
     if (!category) {
       throw new AppError("Category not found.", 404);
     }
   }
 
-  return subcategoryRepository.findAllSubcategories({
+  // Preserve the original full-array lookup response.
+  if (!hasPaginationFilters(filters)) {
+    return subcategoryRepository.findAllSubcategories({
+      categoryId,
+    });
+  }
+
+  const page = parsePositiveInteger(
+    filters.page,
+    "Page",
+    1
+  );
+
+  const limit = parsePositiveInteger(
+    filters.limit,
+    "Limit",
+    10
+  );
+
+  if (limit > 100) {
+    throw new AppError(
+      "Limit cannot exceed 100.",
+      400
+    );
+  }
+
+  const search = String(filters.search ?? "").trim();
+  const status = validateSubcategoryStatus(filters.status);
+
+  const queryFilters = {
     categoryId,
-  });
+    search,
+    status,
+  };
+
+  // Get the total before determining the valid page.
+  const { totalRecords } =
+    await subcategoryRepository.findAllSubcategoriesPaginated({
+      ...queryFilters,
+      skip: 0,
+      take: 1,
+    });
+
+  const totalPages = Math.ceil(totalRecords / limit);
+
+  const currentPage = Math.min(
+    page,
+    Math.max(totalPages, 1)
+  );
+
+  const { subcategories } =
+    await subcategoryRepository.findAllSubcategoriesPaginated({
+      ...queryFilters,
+      skip: (currentPage - 1) * limit,
+      take: limit,
+    });
+
+  return {
+    subcategories,
+    pagination: {
+      page: currentPage,
+      limit,
+      totalRecords,
+      totalPages,
+      hasNextPage: currentPage < totalPages,
+      hasPreviousPage: currentPage > 1,
+    },
+  };
 };
+
 
 // --------------------------------------------------
 // GET SUBCATEGORY BY ID

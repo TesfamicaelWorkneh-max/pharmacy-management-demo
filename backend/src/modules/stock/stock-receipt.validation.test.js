@@ -1,4 +1,5 @@
 
+
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
@@ -17,306 +18,204 @@ const purchaseUnitId = "22222222-2222-4222-8222-222222222222";
 const baseUnitId = "33333333-3333-4333-8333-333333333333";
 const packUnitId = "44444444-4444-4444-8444-444444444444";
 
-const validReceipt = {
+const validRequestItem = {
+  productId,
+  requestedQuantity: "10",
+  purchaseUnitId,
+  notes: "First delivery",
+};
+
+const validRequest = {
   supplierId,
-  supplierInvoiceNumber: "INV-2026-001",
+  items: [validRequestItem],
+};
 
-  vatAmount: "90.00",
-  transportationCost: "150.00",
-  otherCharges: "25.00",
-  discountAmount: "20.00",
-
-  items: [
+const validDeliveryItem = {
+  ...validRequestItem,
+  batchNumber: "BATCH-001",
+  receivedQuantity: "10",
+  purchasePricePerPurchaseUnit: "500.00",
+  expiryDate: "2028-12-31",
+  unitPrices: [
     {
-      productId,
-      batchNumber: "BATCH-001",
-      purchaseUnitId,
-      receivedQuantity: "10",
-      purchasePricePerPurchaseUnit: "500.00",
-      expiryDate: "2028-12-31",
-      notes: "First delivery",
-
-      unitPrices: [
-        {
-          productUnitId: baseUnitId,
-          sellingPrice: "60.00",
-        },
-        {
-          productUnitId: packUnitId,
-          sellingPrice: "550.00",
-        },
-      ],
+      productUnitId: baseUnitId,
+      sellingPrice: "60.00",
+    },
+    {
+      productUnitId: packUnitId,
+      sellingPrice: "550.00",
     },
   ],
 };
 
 // --------------------------------------------------
-// CREATE RECEIPT TESTS
+// CREATE PURCHASE REQUEST TESTS
 // --------------------------------------------------
 
 describe("Create stock receipt validation", () => {
-  it("accepts valid receipt data", () => {
-    const result = createStockReceiptSchema.safeParse(validReceipt);
+  it("accepts a valid purchase request", () => {
+    const result = createStockReceiptSchema.safeParse(validRequest);
 
     assert.equal(result.success, true);
   });
 
-  it("accepts multiple receipt items", () => {
-    const data = {
-      ...validReceipt,
+  it("accepts multiple requested products", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
       items: [
-        ...validReceipt.items,
+        validRequestItem,
         {
-          ...validReceipt.items[0],
-          batchNumber: "BATCH-002",
+          ...validRequestItem,
+          productId: "66666666-6666-4666-8666-666666666666",
         },
       ],
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
+    });
 
     assert.equal(result.success, true);
   });
 
-  it("rejects missing supplier ID", () => {
-    const { supplierId, ...data } = validReceipt;
+  it("rejects a missing supplier ID", () => {
+    const { supplierId, ...data } = validRequest;
 
     const result = createStockReceiptSchema.safeParse(data);
 
     assert.equal(result.success, false);
   });
 
-  it("rejects invalid supplier ID", () => {
-    const data = {
-      ...validReceipt,
+  it("rejects an invalid supplier ID", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
       supplierId: "invalid-id",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
+    });
 
     assert.equal(result.success, false);
   });
 
   it("rejects client-supplied supplier name", () => {
-    const data = {
-      ...validReceipt,
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
       supplierName: "ABC Pharmaceuticals",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
+    });
 
     assert.equal(result.success, false);
   });
 
-  it("rejects an empty receipt", () => {
+  it("rejects an empty purchase request", () => {
     const result = createStockReceiptSchema.safeParse({
-      ...validReceipt,
+      ...validRequest,
       items: [],
     });
 
     assert.equal(result.success, false);
   });
 
-  it("rejects invalid product ID", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].productId = "invalid-id";
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects missing batch number", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].batchNumber = " ";
-
-    const result = createStockReceiptSchema.safeParse(data);
+  it("rejects an invalid product ID", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [{ ...validRequestItem, productId: "invalid-id" }],
+    });
 
     assert.equal(result.success, false);
   });
 
-  it("rejects zero received quantity", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].receivedQuantity = "0";
+  it("rejects a missing requested quantity", () => {
+    const { requestedQuantity, ...item } = validRequestItem;
 
-    const result = createStockReceiptSchema.safeParse(data);
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [item],
+    });
 
     assert.equal(result.success, false);
   });
 
-  it("rejects negative received quantity", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].receivedQuantity = "-10";
+  it("rejects zero requested quantity", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [{ ...validRequestItem, requestedQuantity: "0" }],
+    });
 
-    const result = createStockReceiptSchema.safeParse(data);
+    assert.equal(result.success, false);
+  });
+
+  it("rejects negative requested quantity", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [{ ...validRequestItem, requestedQuantity: "-10" }],
+    });
 
     assert.equal(result.success, false);
   });
 
   it("rejects quantity with more than 3 decimal places", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].receivedQuantity = "10.1234";
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects zero purchase price", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].purchasePricePerPurchaseUnit = "0";
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects purchase price with more than 2 decimal places", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].purchasePricePerPurchaseUnit = "500.123";
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects zero selling price", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].unitPrices[0].sellingPrice = "0";
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects duplicate selling-price units", () => {
-    const data = structuredClone(validReceipt);
-
-    data.items[0].unitPrices.push({
-      productUnitId: baseUnitId,
-      sellingPrice: "65.00",
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [{ ...validRequestItem, requestedQuantity: "10.1234" }],
     });
 
-    const result = createStockReceiptSchema.safeParse(data);
+    assert.equal(result.success, false);
+  });
+
+  it("rejects an invalid purchase unit ID", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [{ ...validRequestItem, purchaseUnitId: "invalid-id" }],
+    });
 
     assert.equal(result.success, false);
   });
 
-  it("rejects receipt items without selling prices", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].unitPrices = [];
-
-    const result = createStockReceiptSchema.safeParse(data);
+  it("rejects client-supplied delivery details", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      items: [validDeliveryItem],
+    });
 
     assert.equal(result.success, false);
   });
 
-  it("rejects client-supplied conversion snapshots", () => {
-    const data = structuredClone(validReceipt);
-    data.items[0].purchaseUnitConversion = "10";
+  it("rejects client-supplied invoice charges", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      vatAmount: "90.00",
+      transportationCost: "150.00",
+      otherCharges: "25.00",
+      discountAmount: "20.00",
+    });
 
-    const result = createStockReceiptSchema.safeParse(data);
+    assert.equal(result.success, false);
+  });
+
+  it("rejects client-supplied supplier invoice number", () => {
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
+      supplierInvoiceNumber: "INV-2026-001",
+    });
 
     assert.equal(result.success, false);
   });
 
   it("rejects client-supplied receipt status", () => {
-    const data = {
-      ...validReceipt,
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
       status: "POSTED",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
+    });
 
     assert.equal(result.success, false);
   });
 
   it("rejects unknown fields", () => {
-    const data = {
-      ...validReceipt,
+    const result = createStockReceiptSchema.safeParse({
+      ...validRequest,
       unexpectedField: true,
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
+    });
 
     assert.equal(result.success, false);
-  });
-
-  it("accepts optional invoice charges when omitted", () => {
-    const {
-      vatAmount,
-      transportationCost,
-      otherCharges,
-      discountAmount,
-      ...data
-    } = validReceipt;
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, true);
-  });
-
-  it("accepts zero invoice charges", () => {
-    const data = {
-      ...validReceipt,
-      vatAmount: "0",
-      transportationCost: "0.00",
-      otherCharges: "0",
-      discountAmount: "0.00",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, true);
-  });
-
-  it("rejects negative VAT", () => {
-    const data = {
-      ...validReceipt,
-      vatAmount: "-10.00",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects invoice charges with more than 2 decimal places", () => {
-    const data = {
-      ...validReceipt,
-      transportationCost: "100.123",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("rejects invoice charges exceeding the allowed integer digits", () => {
-    const data = {
-      ...validReceipt,
-      vatAmount: "100000000000000.00",
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, false);
-  });
-
-  it("accepts a valid numeric invoice charge", () => {
-    const data = {
-      ...validReceipt,
-      vatAmount: 90,
-    };
-
-    const result = createStockReceiptSchema.safeParse(data);
-
-    assert.equal(result.success, true);
   });
 });
 
 // --------------------------------------------------
-// UPDATE RECEIPT TESTS
+// UPDATE / DELIVERY TESTS
 // --------------------------------------------------
 
 describe("Update stock receipt validation", () => {
@@ -344,7 +243,7 @@ describe("Update stock receipt validation", () => {
     assert.equal(result.success, false);
   });
 
-  it("accepts invoice number update", () => {
+  it("accepts supplier invoice number update", () => {
     const result = updateStockReceiptSchema.safeParse({
       supplierInvoiceNumber: "INV-UPDATED-001",
     });
@@ -379,12 +278,130 @@ describe("Update stock receipt validation", () => {
     assert.equal(result.success, false);
   });
 
-  it("accepts receipt item updates", () => {
+  it("rejects invoice charges with more than 2 decimal places", () => {
     const result = updateStockReceiptSchema.safeParse({
-      items: validReceipt.items,
+      transportationCost: "100.123",
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("accepts complete delivery details", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [validDeliveryItem],
     });
 
     assert.equal(result.success, true);
+  });
+
+  it("accepts a purchase request item without delivery details", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [validRequestItem],
+    });
+
+    assert.equal(result.success, true);
+  });
+
+  it("rejects zero received quantity", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validDeliveryItem,
+          receivedQuantity: "0",
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects negative received quantity", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validDeliveryItem,
+          receivedQuantity: "-10",
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects zero purchase price", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validDeliveryItem,
+          purchasePricePerPurchaseUnit: "0",
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects purchase price with more than 2 decimal places", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validDeliveryItem,
+          purchasePricePerPurchaseUnit: "500.123",
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects zero selling price", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validDeliveryItem,
+          unitPrices: [
+            {
+              productUnitId: baseUnitId,
+              sellingPrice: "0",
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects duplicate selling-price units", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validDeliveryItem,
+          unitPrices: [
+            ...validDeliveryItem.unitPrices,
+            {
+              productUnitId: baseUnitId,
+              sellingPrice: "65.00",
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
+  it("rejects incomplete delivery details", () => {
+    const result = updateStockReceiptSchema.safeParse({
+      items: [
+        {
+          ...validRequestItem,
+          batchNumber: "BATCH-001",
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
   });
 
   it("rejects an empty update", () => {

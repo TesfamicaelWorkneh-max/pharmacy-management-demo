@@ -1,3 +1,4 @@
+
 import * as subcategoryService from "./subcategory.service.js";
 
 // --------------------------------------------------
@@ -27,16 +28,29 @@ export const createSubcategory = async (req, res, next) => {
 
 export const getAllSubcategories = async (req, res, next) => {
   try {
-    const subcategories =
+    const result =
       await subcategoryService.getAllSubcategories(
         req.validatedQuery ?? {}
       );
 
+    // Legacy full-array response for existing lookups.
+    if (Array.isArray(result)) {
+      return res.status(200).json({
+        status: "success",
+        results: result.length,
+        data: {
+          subcategories: result,
+        },
+      });
+    }
+
+    // Paginated management response.
     return res.status(200).json({
       status: "success",
-      results: subcategories.length,
+      results: result.pagination.totalRecords,
       data: {
-        subcategories,
+        subcategories: result.subcategories,
+        pagination: result.pagination,
       },
     });
   } catch (error) {

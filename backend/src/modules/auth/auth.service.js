@@ -11,6 +11,7 @@ import AppError from "../../utils/appError.js";
 
 const REFRESH_TOKEN_LIFETIME = 7 * 24 * 60 * 60 * 1000;
 
+
 export const loginUser = async (username, password) => {
   const user = await authRepository.findUserByUsername(username);
 
@@ -54,10 +55,13 @@ export const loginUser = async (username, password) => {
       id: user.id,
       username: user.username,
       role: user.role,
+      profileImageUrl: user.profileImageUrl,
+      profileImageFileId: user.profileImageFileId,
     },
     ...result,
   };
 };
+
 
 export const refreshUserSession = async (refreshToken) => {
   if (!refreshToken) {

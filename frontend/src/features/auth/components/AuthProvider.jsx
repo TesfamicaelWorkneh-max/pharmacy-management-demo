@@ -6,9 +6,8 @@ import { useEffect, useRef } from "react";
 import { useAuthStore } from "@/stores/auth.store";
 import { refreshSessionRequest } from "../api/auth.api";
 
-// --------------------------------------------------
-// AUTH SESSION RESTORATION
-// --------------------------------------------------
+import LoadingState from "@/components/ui/LoadingState";
+import { usePublicWebsiteAssets } from "@/features/website-assets/hooks/useWebsiteAssets";
 
 const USER_STORAGE_KEY = "pharmacy_user";
 
@@ -19,6 +18,14 @@ export function AuthProvider({ children }) {
   const setAccessToken = useAuthStore((state) => state.setAccessToken);
   const setLoading = useAuthStore((state) => state.setLoading);
   const clearAuth = useAuthStore((state) => state.clearAuth);
+  const loading = useAuthStore((state) => state.loading);
+
+  const { data: websiteAssetsResponse } = usePublicWebsiteAssets();
+
+  const websiteAssets = websiteAssetsResponse?.data?.assets || [];
+
+  const logoUrl =
+    websiteAssets.find((asset) => asset.key === "LOGO")?.url || null;
 
   useEffect(() => {
     if (started.current) return;
@@ -26,15 +33,18 @@ export function AuthProvider({ children }) {
     started.current = true;
 
     const restoreSession = async () => {
+      setLoading(true);
+
       try {
         const savedUser = sessionStorage.getItem(USER_STORAGE_KEY);
 
-        // No previously authenticated user.
-        if (!savedUser) return;
+        if (!savedUser) {
+          clearAuth();
+          return;
+        }
 
         const parsedUser = JSON.parse(savedUser);
 
-        // Refresh using the HTTP-only refresh-token cookie.
         const result = await refreshSessionRequest();
 
         setUser(parsedUser);
@@ -50,5 +60,17 @@ export function AuthProvider({ children }) {
     restoreSession();
   }, [clearAuth, setAccessToken, setLoading, setUser]);
 
-  return children;
+  return (
+    <>
+      {loading && (
+        <LoadingState
+          message="Restoring your session..."
+          fullPage
+          logoUrl={logoUrl}
+        />
+      )}
+
+      {children}
+    </>
+  );
 }

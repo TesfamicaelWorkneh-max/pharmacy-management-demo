@@ -103,11 +103,11 @@ export const findApprovedReturnItemsForAllocation = async (
       saleReturn: { is: { status: "APPROVED" } },
     },
     select: {
+      approvedBaseQuantity: true,
       refundAmount: true,
     },
   });
 };
-
 export const findApprovedReturnsForSale = async (saleId, db) => {
   return db.saleReturn.findMany({
     where: { saleId, status: "APPROVED" },
@@ -208,18 +208,110 @@ export const findSaleReturnById = async (returnId, db = prisma) => {
   });
 };
 
-export const findAllSaleReturns = async (db = prisma) => {
-  return db.saleReturn.findMany({
-    include: {
-      sale: { select: { id: true, saleNumber: true, soldAt: true } },
-      requestedBy: { select: { id: true, username: true } },
-      reviewedBy: { select: { id: true, username: true } },
-      _count: { select: { items: true, refunds: true } },
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-  });
-};
+export const findAllSaleReturns = async (
+  {
+    page = 1,
+    limit = 10,
+    search = "",
+    status = "ALL",
+    refundStatus = "ALL",
+  } = {},
+  db = prisma
+) => {
+  const where = {};
 
+  if (status !== "ALL") {
+    where.status = status;
+  }
+
+  if (refundStatus !== "ALL") {
+    where.refundStatus = refundStatus;
+  }
+
+  const normalizedSearch = search.trim();
+
+  if (normalizedSearch) {
+    where.OR = [
+      {
+        returnNumber: {
+          contains: normalizedSearch,
+          mode: "insensitive",
+        },
+      },
+      {
+        saleId: {
+          contains: normalizedSearch,
+          mode: "insensitive",
+        },
+      },
+      {
+        sale: {
+          is: {
+            saleNumber: {
+              contains: normalizedSearch,
+              mode: "insensitive",
+            },
+          },
+        },
+      },
+    ];
+  }
+
+  const skip = (page - 1) * limit;
+
+  const [returns, totalRecords] = await Promise.all([
+    db.saleReturn.findMany({
+      where,
+      include: {
+        sale: {
+          select: {
+            id: true,
+            saleNumber: true,
+            soldAt: true,
+          },
+        },
+        requestedBy: {
+          select: {
+            id: true,
+            username: true,
+          },
+        },
+        reviewedBy: {
+          select: {
+            id: true,
+            username: true,
+          },
+        },
+        _count: {
+          select: {
+            items: true,
+            refunds: true,
+          },
+        },
+      },
+      orderBy: [
+        { createdAt: "desc" },
+        { id: "desc" },
+      ],
+      skip,
+      take: limit,
+    }),
+
+    db.saleReturn.count({ where }),
+  ]);
+
+  return {
+    returns,
+    pagination: {
+      page,
+      limit,
+      totalRecords,
+      totalPages: Math.ceil(totalRecords / limit),
+      hasNextPage: page * limit < totalRecords,
+      hasPreviousPage: page > 1,
+    },
+  };
+};
 // --------------------------------------------------
 // APPROVAL / REJECTION
 // --------------------------------------------------

@@ -110,6 +110,10 @@ export const createStockWriteOff = async (data, db) => {
 // FIND WRITE-OFF
 // --------------------------------------------------
 
+// --------------------------------------------------
+// FIND WRITE-OFF
+// --------------------------------------------------
+
 export const findStockWriteOffById = async (
   writeOffId,
   db = prisma
@@ -136,6 +140,7 @@ export const findStockWriteOffById = async (
               id: true,
               batchNumber: true,
               status: true,
+              purchasePrice: true, // FIX: Return batch purchase price
               remainingQuantity: true,
               expiryDate: true,
             },

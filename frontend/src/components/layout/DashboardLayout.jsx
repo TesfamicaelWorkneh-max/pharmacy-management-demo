@@ -1,8 +1,11 @@
+
 "use client";
 
 import { useState } from "react";
+import { LoaderCircle } from "lucide-react";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { usePublicWebsiteAssets } from "@/features/website-assets/hooks/useWebsiteAssets";
 
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
@@ -12,7 +15,14 @@ import EmployeeManagement from "@/features/employees/components/EmployeeManageme
 import AccountSettings from "@/features/employees/components/AccountSettings";
 import ProductManagement from "@/features/products/components/ProductManagement";
 import ProductReferenceManagement from "@/features/products/components/ProductReferenceManagement";
-
+import SuppliersPage from "@/features/suppliers/components/SuppliersPage";
+import StockReceivingContainer from "@/features/stock/components/StockReceivingContainer";
+import SupplierInvoiceContainer from "@/features/supplier-invoices/components/SupplierInvoiceContainer";
+import InventoryManagement from "@/features/inventory/components/InventoryManagement";
+import SalesManagement from "@/features/sales/components/SalesManagement";
+import SalesReturnContainer from "@/features/returns/components/SalesReturnContainer";
+import ReportsContainer from "@/features/reports/components/ReportsContainer";
+import ProductDemandContainer from "@/features/product-demand/components/ProductDemandContainer";
 import LoadingState from "@/components/ui/LoadingState";
 
 import {
@@ -27,12 +37,56 @@ export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
+  const { data: websiteAssetsResponse } = usePublicWebsiteAssets();
+
+  const websiteAssets = websiteAssetsResponse?.data?.assets || [];
+
+  const logoUrl =
+    websiteAssets.find((asset) => asset.key === "LOGO")?.url || null;
+
+  // --------------------------------------------------
+  // LOADING STATES
+  // --------------------------------------------------
+
+  if (loggingOut) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
+        <div className="flex flex-col items-center gap-4">
+          <img
+            src={logoUrl || "/images/logo.jpg"}
+            alt="Woyinetibeb Pharmacy"
+            className="h-28 w-28 object-contain"
+          />
+
+          <LoaderCircle
+            size={22}
+            className="animate-spin text-emerald-600"
+          />
+
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Signing out...
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   if (!user) {
-    return <LoadingState message="Preparing your workspace..." fullPage />;
+    return (
+      <LoadingState
+        message="Preparing your workspace..."
+        fullPage
+        logoUrl={logoUrl}
+      />
+    );
   }
 
   const details = roleDetails[user.role] || roleDetails.SELLER;
   const navigation = getDashboardNavigation(user.role);
+
+  // --------------------------------------------------
+  // LOGOUT
+  // --------------------------------------------------
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -41,10 +95,16 @@ export default function DashboardLayout() {
 
     try {
       await logout();
+    } catch (error) {
+      console.error("Logout failed:", error);
     } finally {
       window.location.replace("/login");
     }
   };
+
+  // --------------------------------------------------
+  // NAVIGATION
+  // --------------------------------------------------
 
   const selectPage = (page) => {
     setActivePage(page);
@@ -55,14 +115,28 @@ export default function DashboardLayout() {
     overview: details.title,
     products: "Product Management",
     productReferences: "Product References",
+    productDemand: "Product Demand",
+    inventory: "Inventory Management",
+    reports: "Reports & Analytics",
+    sales: "Sales Orders",
+    returns: "Sales Returns",
     employees: "Employee Management",
+    suppliers: "Supplier Management",
+    purchases: "Purchases",
+    stockReceiving: "Stock Receiving",
+    supplierInvoices: "Supplier Invoices",
     account: "Account Settings",
   };
+
+  // --------------------------------------------------
+  // DASHBOARD
+  // --------------------------------------------------
 
   return (
     <main className="flex min-h-screen bg-gray-50 dark:bg-gray-950">
       <Sidebar
         user={user}
+        logoUrl={logoUrl}
         navigation={navigation}
         activePage={activePage}
         sidebarOpen={sidebarOpen}
@@ -95,6 +169,38 @@ export default function DashboardLayout() {
 
             {activePage === "productReferences" && (
               <ProductReferenceManagement />
+            )}
+
+            {activePage === "productDemand" && (
+              <ProductDemandContainer user={user} />
+            )}
+
+            {activePage === "inventory" && user.role === "MANAGER" && (
+              <InventoryManagement user={user} />
+            )}
+
+            {activePage === "reports" && user.role === "MANAGER" && (
+              <ReportsContainer />
+            )}
+
+            {activePage === "sales" && (
+              <SalesManagement user={user} />
+            )}
+
+            {activePage === "returns" && (
+              <SalesReturnContainer role={user.role} />
+            )}
+
+            {activePage === "suppliers" && (
+              <SuppliersPage userRole={user.role} />
+            )}
+
+            {activePage === "supplierInvoices" && user.role === "MANAGER" && (
+              <SupplierInvoiceContainer />
+            )}
+
+            {activePage === "stockReceiving" && user.role === "MANAGER" && (
+              <StockReceivingContainer canManagePrices={true} />
             )}
 
             {activePage === "employees" && user.role === "MANAGER" && (

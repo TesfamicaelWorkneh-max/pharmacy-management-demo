@@ -18,6 +18,10 @@ import { toast } from "sonner";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useAccountMutations } from "../hooks/useEmployees";
 
+import WebsiteImageSettings, {
+  ManagerProfileImageSettings,
+} from "./WebsiteImageSettings";
+
 // --------------------------------------------------
 // REUSABLE ACCOUNT MODAL
 // --------------------------------------------------
@@ -159,17 +163,17 @@ export default function AccountSettings() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Keep the username synchronized with the authenticated user.
+  // Keep username synchronized with authenticated user.
   useEffect(() => {
     setUsername(user?.username ?? "");
   }, [user?.username]);
 
+  const isPending =
+    updateUsername.isPending || changePassword.isPending;
+
   // --------------------------------------------------
   // MODAL MANAGEMENT
   // --------------------------------------------------
-
-  const isPending =
-    updateUsername.isPending || changePassword.isPending;
 
   const closeModal = () => {
     if (isPending) return;
@@ -208,7 +212,9 @@ export default function AccountSettings() {
     }
 
     if (normalizedUsername === user?.username) {
-      toast.error("Your new username is the same as your current username.");
+      toast.error(
+        "Your new username is the same as your current username."
+      );
       return;
     }
 
@@ -239,7 +245,9 @@ export default function AccountSettings() {
     }
 
     if (newPassword.length < 8 || newPassword.length > 72) {
-      toast.error("Password must contain between 8 and 72 characters.");
+      toast.error(
+        "Password must contain between 8 and 72 characters."
+      );
       return;
     }
 
@@ -263,7 +271,7 @@ export default function AccountSettings() {
         "Password changed successfully. Please sign in again."
       );
 
-      // The backend revokes all active sessions.
+      // Backend revokes all active sessions.
       clearAuth();
       window.location.replace("/login");
     } catch (error) {
@@ -325,7 +333,8 @@ export default function AccountSettings() {
 
             <p className="mt-2 font-medium text-gray-900 dark:text-white">
               {user?.role
-                ? user.role.charAt(0) + user.role.slice(1).toLowerCase()
+                ? user.role.charAt(0) +
+                  user.role.slice(1).toLowerCase()
                 : "—"}
             </p>
           </div>
@@ -342,6 +351,14 @@ export default function AccountSettings() {
           </div>
         </div>
       </div>
+
+      {/* Manager-only image settings */}
+      {user?.role === "MANAGER" && (
+        <>
+          <ManagerProfileImageSettings user={user} />
+          <WebsiteImageSettings />
+        </>
+      )}
 
       {/* Account Actions */}
       <div className="space-y-4">
@@ -406,10 +423,15 @@ export default function AccountSettings() {
               className="flex items-center gap-2 rounded-xl bg-[#176b48] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#104b35] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {updateUsername.isPending && (
-                <LoaderCircle size={16} className="animate-spin" />
+                <LoaderCircle
+                  size={16}
+                  className="animate-spin"
+                />
               )}
 
-              {updateUsername.isPending ? "Updating..." : "Save changes"}
+              {updateUsername.isPending
+                ? "Updating..."
+                : "Save changes"}
             </button>
           </div>
         </form>
@@ -428,7 +450,9 @@ export default function AccountSettings() {
           <FormField
             label="Current Password"
             value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
+            onChange={(event) =>
+              setCurrentPassword(event.target.value)
+            }
             placeholder="Enter current password"
             type={showCurrentPassword ? "text" : "password"}
             autoComplete="current-password"
@@ -441,7 +465,11 @@ export default function AccountSettings() {
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
                 aria-label="Toggle current password visibility"
               >
-                {showCurrentPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                {showCurrentPassword ? (
+                  <EyeOff size={18} />
+                ) : (
+                  <Eye size={18} />
+                )}
               </button>
             }
           />
@@ -449,18 +477,26 @@ export default function AccountSettings() {
           <FormField
             label="New Password"
             value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
+            onChange={(event) =>
+              setNewPassword(event.target.value)
+            }
             placeholder="Enter new password"
             type={showNewPassword ? "text" : "password"}
             autoComplete="new-password"
             rightElement={
               <button
                 type="button"
-                onClick={() => setShowNewPassword((value) => !value)}
+                onClick={() =>
+                  setShowNewPassword((value) => !value)
+                }
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
                 aria-label="Toggle new password visibility"
               >
-                {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                {showNewPassword ? (
+                  <EyeOff size={18} />
+                ) : (
+                  <Eye size={18} />
+                )}
               </button>
             }
           />
@@ -468,14 +504,18 @@ export default function AccountSettings() {
           <FormField
             label="Confirm New Password"
             value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
+            onChange={(event) =>
+              setConfirmPassword(event.target.value)
+            }
             placeholder="Confirm new password"
             type={showConfirmPassword ? "text" : "password"}
             autoComplete="new-password"
             rightElement={
               <button
                 type="button"
-                onClick={() => setShowConfirmPassword((value) => !value)}
+                onClick={() =>
+                  setShowConfirmPassword((value) => !value)
+                }
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
                 aria-label="Toggle password confirmation visibility"
               >
@@ -508,7 +548,10 @@ export default function AccountSettings() {
               className="flex items-center gap-2 rounded-xl bg-[#176b48] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#104b35] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {changePassword.isPending && (
-                <LoaderCircle size={16} className="animate-spin" />
+                <LoaderCircle
+                  size={16}
+                  className="animate-spin"
+                />
               )}
 
               {changePassword.isPending

@@ -27,12 +27,11 @@ export const productKeys = {
 // PRODUCT LIST
 // --------------------------------------------------
 
-export function useProducts(params = {}) {
+export function useProducts(params = {}, enabled = true) {
   return useQuery({
     queryKey: productKeys.list(params),
-
     queryFn: ({ signal }) => getProducts(params, signal),
-
+    enabled,
     placeholderData: (previousData) => previousData,
   });
 }

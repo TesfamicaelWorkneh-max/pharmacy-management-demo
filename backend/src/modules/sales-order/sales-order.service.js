@@ -1,4 +1,5 @@
 
+
 import { randomBytes } from "node:crypto";
 import * as salesOrderRepository from "./sales-order.repository.js";
 import AppError from "../../utils/appError.js";
@@ -29,6 +30,54 @@ const runTransactionWithRetry = async (callback) => {
       }
     }
   }
+};
+
+// --------------------------------------------------
+// NOTIFICATIONS
+// --------------------------------------------------
+
+const notifyActiveCashiers = async (
+  { type, title, message, referenceId },
+  tx
+) => {
+  const cashiers = await tx.user.findMany({
+    where: {
+      role: "CASHIER",
+      isActive: true,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (!cashiers.length) return;
+
+  await tx.notification.createMany({
+    data: cashiers.map((cashier) => ({
+      recipientId: cashier.id,
+      type,
+      title,
+      message,
+      referenceId,
+    })),
+  });
+};
+
+const notifyUser = async (
+  { recipientId, type, title, message, referenceId },
+  tx
+) => {
+  if (!recipientId) return;
+
+  await tx.notification.create({
+    data: {
+      recipientId,
+      type,
+      title,
+      message,
+      referenceId,
+    },
+  });
 };
 
 // --------------------------------------------------
@@ -279,37 +328,35 @@ export const getAllSalesOrders = async (
     Math.max(1, Number(limit) || 20)
   );
 
+  const allowedStatuses = [
+    "DRAFT",
+    "SUBMITTED",
+    "IN_REVIEW",
+    "RETURNED_TO_SELLER",
+    "CANCELLED",
+    "CONVERTED_TO_SALE",
+  ];
+
+  if (status !== undefined && !allowedStatuses.includes(status)) {
+    throw new AppError("Invalid sales order status filter.", 400);
+  }
+
   const where = {};
 
   if (actor.role === "SELLER") {
     where.sellerId = actor.id;
+
+    if (status !== undefined) {
+      where.status = status;
+    }
   }
 
   if (actor.role === "CASHIER") {
-    where.OR = [
-      { status: "SUBMITTED" },
-      {
-        cashierId: actor.id,
-        status: "IN_REVIEW",
-      },
-    ];
-  }
-
-  if (status !== undefined) {
-    if (
-      ![
-        "DRAFT",
-        "SUBMITTED",
-        "IN_REVIEW",
-        "RETURNED_TO_SELLER",
-        "CANCELLED",
-        "CONVERTED_TO_SALE",
-      ].includes(status)
-    ) {
-      throw new AppError("Invalid sales order status filter.", 400);
-    }
-
-    if (actor.role === "CASHIER") {
+    if (status === "CONVERTED_TO_SALE") {
+      // Only completed sales handled by this cashier.
+      where.cashierId = actor.id;
+      where.status = "CONVERTED_TO_SALE";
+    } else if (status !== undefined) {
       where.AND = [
         {
           OR: [
@@ -322,11 +369,21 @@ export const getAllSalesOrders = async (
         },
         { status },
       ];
-
-      delete where.OR;
     } else {
-      where.status = status;
+      // Default cashier queue.
+      where.OR = [
+        { status: "SUBMITTED" },
+        {
+          cashierId: actor.id,
+          status: "IN_REVIEW",
+        },
+      ];
     }
+  }
+
+  // Managers can see all orders or filter by status.
+  if (actor.role === "MANAGER" && status !== undefined) {
+    where.status = status;
   }
 
   const skip = (parsedPage - 1) * parsedLimit;
@@ -779,6 +836,27 @@ export const submitSalesOrder = async (orderId, actor) => {
       },
       tx
     );
+
+    // Notify active cashiers. Use a different notification
+    // when a seller resubmits an order after correction.
+    await notifyActiveCashiers(
+      {
+        type:
+          previousStatus === "RETURNED_TO_SELLER"
+            ? "SALES_ORDER_RESUBMITTED"
+            : "SALES_ORDER_SUBMITTED",
+        title:
+          previousStatus === "RETURNED_TO_SELLER"
+            ? "Sales order resubmitted"
+            : "New sales order submitted",
+        message:
+          previousStatus === "RETURNED_TO_SELLER"
+            ? `Seller resubmitted sales order ${order.orderNumber} after correction.`
+            : `Seller submitted sales order ${order.orderNumber} for cashier review.`,
+        referenceId: order.id,
+      },
+      tx
+    );
   });
 
   return salesOrderRepository.findSalesOrderById(orderId);
@@ -830,6 +908,18 @@ export const claimSalesOrder = async (orderId, actor) => {
         fromStatus: "SUBMITTED",
         toStatus: "IN_REVIEW",
         notes: "Sales order claimed by cashier.",
+      },
+      tx
+    );
+
+    // Notify the seller that their order has been claimed.
+    await notifyUser(
+      {
+        recipientId: order.sellerId,
+        type: "SALES_ORDER_CLAIMED",
+        title: "Sales order claimed",
+        message: `Cashier claimed your sales order ${order.orderNumber} and is reviewing it.`,
+        referenceId: order.id,
       },
       tx
     );
@@ -892,6 +982,18 @@ export const returnSalesOrderToSeller = async (
         fromStatus: "IN_REVIEW",
         toStatus: "RETURNED_TO_SELLER",
         notes: reason,
+      },
+      tx
+    );
+
+    // Notify the seller with the cashier's correction reason.
+    await notifyUser(
+      {
+        recipientId: order.sellerId,
+        type: "SALES_ORDER_RETURNED",
+        title: "Sales order returned for correction",
+        message: `Cashier returned sales order ${order.orderNumber} for correction. Reason: ${reason}`,
+        referenceId: order.id,
       },
       tx
     );
@@ -967,6 +1069,30 @@ export const cancelSalesOrder = async (
       },
       tx
     );
+
+    // Notify the other party involved in the order.
+    const recipientIds = new Set();
+
+    if (actor.id !== order.sellerId) {
+      recipientIds.add(order.sellerId);
+    }
+
+    if (order.cashierId && actor.id !== order.cashierId) {
+      recipientIds.add(order.cashierId);
+    }
+
+    for (const recipientId of recipientIds) {
+      await notifyUser(
+        {
+          recipientId,
+          type: "SYSTEM",
+          title: "Sales order cancelled",
+          message: `Sales order ${order.orderNumber} was cancelled. Reason: ${reason}`,
+          referenceId: order.id,
+        },
+        tx
+      );
+    }
   });
 
   return salesOrderRepository.findSalesOrderById(orderId);

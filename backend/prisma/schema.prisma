@@ -30,6 +30,11 @@ enum BatchStatus {
   QUARANTINED
 }
 
+enum BatchStatusAction {
+  QUARANTINED
+  RELEASED
+}
+
 enum ReceiptStatus {
   DRAFT
   POSTED
@@ -130,6 +135,38 @@ enum RefundStatus {
   PAID
 }
 
+enum SupplierInvoiceStatus {
+  OPEN
+  FINALIZED
+  VOIDED
+}
+
+enum NotificationType {
+  LOW_STOCK
+  BATCH_EXPIRING
+  BATCH_EXPIRED
+  PURCHASE_REQUEST_CREATED
+  PURCHASE_REQUEST_UPDATED
+  STOCK_RECEIPT_POSTED
+  SUPPLIER_INVOICE_DUE
+  SYSTEM
+
+  SALES_ORDER_SUBMITTED
+  SALES_ORDER_CLAIMED
+  SALES_ORDER_RETURNED
+  SALES_ORDER_RESUBMITTED
+  SALE_COMPLETED
+
+  SALE_RETURN_REQUESTED
+  SALE_RETURN_APPROVED
+  SALE_RETURN_REJECTED
+}
+
+enum WebsiteAssetKey {
+  LOGO
+  SIGN_IN_HERO
+}
+
 // --------------------------------------------------
 // USERS & AUTHENTICATION
 // --------------------------------------------------
@@ -146,24 +183,25 @@ model User {
   createdStockReceipts     StockReceipt[]    @relation("ReceiptCreatedBy")
   postedStockReceipts      StockReceipt[]    @relation("ReceiptPostedBy")
   recordedSupplierPayments SupplierPayment[] @relation("SupplierPaymentRecordedBy")
-  createdStockMovements    StockMovement[]   @relation("StockMovementCreatedBy")
 
-  createdStockAdjustments StockAdjustment[] @relation("AdjustmentCreatedBy")
-  postedStockAdjustments  StockAdjustment[] @relation("AdjustmentPostedBy")
+  recordedSupplierInvoicePayments SupplierInvoicePayment[] @relation("SupplierInvoicePaymentRecordedBy")
+
+  createdStockMovements   StockMovement[]      @relation("StockMovementCreatedBy")
+  batchStatusHistory      BatchStatusHistory[]
+  createdStockAdjustments StockAdjustment[]    @relation("AdjustmentCreatedBy")
+  postedStockAdjustments  StockAdjustment[]    @relation("AdjustmentPostedBy")
 
   createdStockWriteOffs StockWriteOff[] @relation("WriteOffCreatedBy")
   postedStockWriteOffs  StockWriteOff[] @relation("WriteOffPostedBy")
 
-  createdSalesOrders  SalesOrder[] @relation("SalesOrderSeller")
-  assignedSalesOrders SalesOrder[] @relation("SalesOrderCashier")
+  createdSalesOrders  SalesOrder[]           @relation("SalesOrderSeller")
+  assignedSalesOrders SalesOrder[]           @relation("SalesOrderCashier")
+  batchPriceChanges   BatchUnitPriceChange[]
+  salesOrderEvents    SalesOrderEvent[]      @relation("SalesOrderEventActor")
 
-  salesOrderEvents SalesOrderEvent[] @relation("SalesOrderEventActor")
-
-  // Completed sales
   createdSales   Sale[] @relation("SaleSeller")
   processedSales Sale[] @relation("SaleCashier")
 
-  // Payment audit relations
   recordedPayments  Payment[] @relation("PaymentRecordedBy")
   confirmedPayments Payment[] @relation("PaymentConfirmedBy")
   failedPayments    Payment[] @relation("PaymentFailedBy")
@@ -173,6 +211,9 @@ model User {
   reviewedSaleReturns   SaleReturn[]           @relation("SaleReturnReviewedBy")
   paidSaleRefunds       ReturnRefund[]         @relation("ReturnRefundPaidBy")
   productDemandRequests ProductDemandRequest[] @relation("ProductDemandRequestedBy")
+  profileImageUrl String?
+  profileImageFileId String?
+  notifications         Notification[]
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
 }
@@ -265,11 +306,55 @@ model Supplier {
   isActive Boolean @default(true)
 
   stockReceipts StockReceipt[]
+  invoices      SupplierInvoice[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([isActive])
+}
+
+model SupplierInvoice {
+  id String @id @default(uuid())
+
+  // Internal system-generated invoice identifier.
+  invoiceNumber String @unique
+
+  supplierId   String
+  supplierName String
+
+  // Number printed on the supplier's original invoice.
+  supplierInvoiceNumber String?
+
+  invoiceDate DateTime?
+  dueDate     DateTime?
+
+  status SupplierInvoiceStatus @default(OPEN)
+
+  // Financial breakdown.
+  productPurchaseTotal Decimal @default(0) @db.Decimal(16, 2)
+
+  vatAmount          Decimal @default(0) @db.Decimal(16, 2)
+  transportationCost Decimal @default(0) @db.Decimal(16, 2)
+  otherCharges       Decimal @default(0) @db.Decimal(16, 2)
+  discountAmount     Decimal @default(0) @db.Decimal(16, 2)
+
+  invoiceTotal Decimal @default(0) @db.Decimal(16, 2)
+
+  notes String?
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  receipts StockReceipt[]
+  payments SupplierInvoicePayment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([supplierId, supplierInvoiceNumber])
+  @@index([supplierId, status])
+  @@index([invoiceDate])
+  @@index([dueDate])
 }
 
 // --------------------------------------------------
@@ -309,8 +394,9 @@ model Product {
   stockAdjustmentItems StockAdjustmentItem[]
   stockWriteOffItems   StockWriteOffItem[]
 
-  salesOrderItems SalesOrderItem[]
-  saleItems       SaleItem[]
+  stockReceiptItems StockReceiptItem[]
+  salesOrderItems   SalesOrderItem[]
+  saleItems         SaleItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -387,9 +473,9 @@ model ProductUnit {
 
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
 
-  batchPrices BatchUnitPrice[]
-
-  purchaseReceiptItems StockReceiptItem[] @relation("ReceiptPurchaseUnit")
+  batchPrices          BatchUnitPrice[]
+  priceChanges         BatchUnitPriceChange[]
+  purchaseReceiptItems StockReceiptItem[]     @relation("ReceiptPurchaseUnit")
 
   receiptUnitPrices StockReceiptItemUnitPrice[] @relation("ReceiptItemUnitPrice")
 
@@ -423,9 +509,15 @@ model StockReceipt {
 
   supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
 
+  // New supplier invoice relationship.
+  supplierInvoiceId String?
+
+  supplierInvoice SupplierInvoice? @relation(fields: [supplierInvoiceId], references: [id], onDelete: Restrict)
+
+  // Legacy financial fields.
+  // Retained temporarily for historical data migration.
   supplierInvoiceNumber String?
 
-  // Financial breakdown.
   productPurchaseTotal Decimal @default(0) @db.Decimal(16, 2)
 
   vatAmount          Decimal @default(0) @db.Decimal(16, 2)
@@ -449,7 +541,9 @@ model StockReceipt {
 
   postedAt DateTime?
 
-  items    StockReceiptItem[]
+  items StockReceiptItem[]
+
+  // Legacy payments retained temporarily.
   payments SupplierPayment[]
 
   createdAt DateTime @default(now())
@@ -460,6 +554,7 @@ model StockReceipt {
   @@index([createdById])
   @@index([postedById])
   @@index([supplierId, receivedAt])
+  @@index([supplierInvoiceId])
 }
 
 // --------------------------------------------------
@@ -471,21 +566,30 @@ model StockReceiptItem {
   receiptId String
   productId String
 
-  batchNumber String
+  // Original quantity requested from the supplier.
+  requestedQuantity Decimal @db.Decimal(14, 3)
+
+  // Actual quantity physically received.
+  receivedQuantity Decimal? @db.Decimal(14, 3)
 
   purchaseUnitId String
 
-  receivedQuantity Decimal @db.Decimal(14, 3)
-
+  // Snapshot of purchase unit conversion.
   purchaseUnitConversion Decimal @db.Decimal(14, 6)
 
-  purchasePricePerPurchaseUnit Decimal @db.Decimal(12, 2)
+  // Actual supplier batch details.
+  batchNumber String?
 
   expiryDate DateTime? @db.Date
+
+  // Actual purchase price.
+  purchasePricePerPurchaseUnit Decimal? @db.Decimal(12, 2)
 
   notes String?
 
   receipt StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   purchaseUnit ProductUnit @relation("ReceiptPurchaseUnit", fields: [purchaseUnitId, productId], references: [id, productId], onDelete: Restrict)
 
@@ -526,6 +630,33 @@ model StockReceiptItemUnitPrice {
   @@unique([receiptItemId, productUnitId])
   @@index([productId])
   @@index([productUnitId])
+}
+
+model BatchUnitPriceChange {
+  id String @id @default(uuid())
+
+  productBatchId String
+  productUnitId  String
+  productId      String
+
+  oldSellingPrice Decimal @db.Decimal(12, 2)
+  newSellingPrice Decimal @db.Decimal(12, 2)
+
+  reason String?
+
+  changedById String
+
+  createdAt DateTime @default(now())
+
+  productBatch ProductBatch @relation(fields: [productBatchId, productId], references: [id, productId], onDelete: Restrict)
+
+  productUnit ProductUnit @relation(fields: [productUnitId, productId], references: [id, productId], onDelete: Restrict)
+
+  changedBy User @relation(fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([productBatchId, createdAt])
+  @@index([productUnitId, createdAt])
+  @@index([changedById, createdAt])
 }
 
 // --------------------------------------------------
@@ -584,12 +715,12 @@ model ProductBatch {
 
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
 
-  stockReceiptItem StockReceiptItem? @relation(fields: [stockReceiptItemId], references: [id], onDelete: Restrict)
+  stockReceiptItem StockReceiptItem?      @relation(fields: [stockReceiptItemId], references: [id], onDelete: Restrict)
+  priceChanges     BatchUnitPriceChange[]
+  unitPrices       BatchUnitPrice[]
 
-  unitPrices BatchUnitPrice[]
-
-  stockMovements StockMovement[]
-
+  stockMovements       StockMovement[]
+  statusHistory        BatchStatusHistory[]
   stockAdjustmentItems StockAdjustmentItem[]
   stockWriteOffItems   StockWriteOffItem[]
 
@@ -605,6 +736,34 @@ model ProductBatch {
   @@index([productId])
   @@index([expiryDate])
   @@index([status])
+}
+
+// --------------------------------------------------
+// BATCH STATUS HISTORY
+// --------------------------------------------------
+
+model BatchStatusHistory {
+  id String @id @default(uuid())
+
+  productBatchId String
+
+  action         BatchStatusAction
+  previousStatus BatchStatus
+  newStatus      BatchStatus
+
+  reason String
+  notes  String?
+
+  performedById String
+  performedAt   DateTime @default(now())
+
+  productBatch ProductBatch @relation(fields: [productBatchId], references: [id], onDelete: Restrict)
+
+  performedBy User @relation(fields: [performedById], references: [id], onDelete: Restrict)
+
+  @@index([productBatchId, performedAt])
+  @@index([performedById, performedAt])
+  @@index([action, performedAt])
 }
 
 // --------------------------------------------------
@@ -972,6 +1131,33 @@ model Payment {
   @@index([quoteFingerprint])
 }
 
+model SupplierInvoicePayment {
+  id String @id @default(uuid())
+
+  invoiceId String
+
+  amount Decimal @db.Decimal(16, 2)
+
+  method PaymentMethod
+
+  referenceNumber String?
+  notes           String?
+
+  paidAt DateTime @default(now())
+
+  recordedById String
+
+  invoice SupplierInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  recordedBy User     @relation("SupplierInvoicePaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  createdAt  DateTime @default(now())
+
+  @@index([invoiceId, paidAt])
+  @@index([method, paidAt])
+  @@index([recordedById, paidAt])
+  @@index([referenceNumber])
+}
+
 // --------------------------------------------------
 // COMPLETED SALES
 // --------------------------------------------------
@@ -1226,4 +1412,50 @@ model ProductDemandRequest {
   @@index([requestedAt])
   @@index([normalizedKey, requestedAt])
   @@index([requestedById, requestedAt])
+}
+
+// --------------------------------------------------
+// NOTIFICATIONS
+// --------------------------------------------------
+
+model Notification {
+  id String @id @default(uuid())
+
+  recipientId String
+
+  type    NotificationType
+  title   String
+  message String
+
+  // Optional frontend navigation target.
+  link String?
+
+  // Optional reference to a related record.
+  referenceId String?
+
+  isRead Boolean   @default(false)
+  readAt DateTime?
+
+  recipient User @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([recipientId, isRead, createdAt])
+  @@index([type, createdAt])
+  @@index([referenceId])
+}
+model WebsiteAsset {
+  id String @id @default(uuid())
+
+  key WebsiteAssetKey @unique
+
+  url    String
+  fileId String @unique
+
+  fileName String
+  mimeType String
+  fileSize Int
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
 }

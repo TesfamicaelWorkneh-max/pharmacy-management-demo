@@ -1,11 +1,18 @@
 import * as returnsService from "./returns.service.js";
 
 export const getAllReturns = async (req, res) => {
-  const returns = await returnsService.getAllSaleReturns(req.user);
+  const result = await returnsService.getAllSaleReturns(
+    req.user,
+    req.query
+  );
+
   res.status(200).json({
     status: "success",
-    results: returns.length,
-    data: { returns },
+    results: result.pagination.totalRecords,
+    data: {
+      returns: result.returns,
+      pagination: result.pagination,
+    },
   });
 };
 

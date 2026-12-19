@@ -37,37 +37,51 @@ const createTestSupplier = async () => {
 const createPostedReceipt = async () => {
   const supplier = await createTestSupplier();
 
+  // Step 1: Create a purchase request.
   const receipt = await stockReceiptService.createStockReceipt(
     {
       supplierId: supplier.id,
-      supplierInvoiceNumber: `INV-${suffix()}`,
-      vatAmount: "10.00",
-      transportationCost: "5.00",
-      otherCharges: "0.00",
-      discountAmount: "0.00",
-
       items: [
         {
           productId: PRODUCT_ID,
-          batchNumber: `PAYMENT-BATCH-${suffix()}`,
+          requestedQuantity: "2.000",
           purchaseUnitId: PURCHASE_UNIT_ID,
-          receivedQuantity: "2.000",
-          purchasePricePerPurchaseUnit: "100.00",
-          expiryDate: null,
           notes: "Supplier payment integration test",
-
-          unitPrices: [
-            {
-              productUnitId: BASE_UNIT_ID,
-              sellingPrice: "2.50",
-            },
-          ],
         },
       ],
     },
     MANAGER_ID
   );
 
+  // Step 2: Record the actual delivery.
+  await stockReceiptService.updateStockReceipt(receipt.id, {
+    supplierInvoiceNumber: `INV-${suffix()}`,
+    receivedAt: new Date(),
+    vatAmount: "10.00",
+    transportationCost: "5.00",
+    otherCharges: "0.00",
+    discountAmount: "0.00",
+    items: [
+      {
+        productId: PRODUCT_ID,
+        requestedQuantity: "2.000",
+        purchaseUnitId: PURCHASE_UNIT_ID,
+        receivedQuantity: "2.000",
+        batchNumber: `PAYMENT-BATCH-${suffix()}`,
+        purchasePricePerPurchaseUnit: "100.00",
+        expiryDate: new Date("2028-12-31T00:00:00.000Z"),
+        notes: "Supplier payment integration test",
+        unitPrices: [
+          {
+            productUnitId: BASE_UNIT_ID,
+            sellingPrice: "2.50",
+          },
+        ],
+      },
+    ],
+  });
+
+  // Step 3: Post the completed delivery.
   await stockReceiptService.postStockReceipt(
     receipt.id,
     MANAGER_ID
@@ -216,22 +230,12 @@ test("rejects supplier payments on a draft receipt", async () => {
     const receipt = await stockReceiptService.createStockReceipt(
       {
         supplierId: supplier.id,
-        supplierInvoiceNumber: `INV-${suffix()}`,
-
         items: [
           {
             productId: PRODUCT_ID,
-            batchNumber: `DRAFT-PAYMENT-${suffix()}`,
+            requestedQuantity: "2.000",
             purchaseUnitId: PURCHASE_UNIT_ID,
-            receivedQuantity: "2.000",
-            purchasePricePerPurchaseUnit: "100.00",
-            expiryDate: null,
-            unitPrices: [
-              {
-                productUnitId: BASE_UNIT_ID,
-                sellingPrice: "2.50",
-              },
-            ],
+            notes: "Draft supplier payment test",
           },
         ],
       },

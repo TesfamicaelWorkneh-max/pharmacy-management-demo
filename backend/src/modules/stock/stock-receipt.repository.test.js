@@ -20,6 +20,8 @@ const BASE_UNIT_ID =
 const PURCHASE_UNIT_ID =
   "c69673cb-c389-41b2-802c-c5736f9c3e5b";
 
+const EXPIRY_DATE = new Date("2028-12-31T00:00:00.000Z");
+
 // --------------------------------------------------
 // TEST TRANSACTION RETRY
 // --------------------------------------------------
@@ -85,12 +87,13 @@ test("creates a draft receipt without creating inventory batches", async () => {
             items: [
               {
                 productId: PRODUCT_ID,
+                requestedQuantity: "2.000",
                 batchNumber: "INTEGRATION-TEST-BATCH",
                 purchaseUnitId: PURCHASE_UNIT_ID,
                 receivedQuantity: "2.000",
                 purchaseUnitConversion: "100.000000",
                 purchasePricePerPurchaseUnit: "100.00",
-                expiryDate: null,
+                expiryDate: EXPIRY_DATE,
                 notes: "Repository integration test",
 
                 unitPrices: [
@@ -122,6 +125,7 @@ test("creates a draft receipt without creating inventory batches", async () => {
 
     assert.equal(item.productId, PRODUCT_ID);
     assert.equal(item.purchaseUnitId, PURCHASE_UNIT_ID);
+    assert.equal(Number(item.requestedQuantity), 2);
     assert.equal(Number(item.receivedQuantity), 2);
     assert.equal(Number(item.purchaseUnitConversion), 100);
 
@@ -198,12 +202,13 @@ test("updates a draft receipt and replaces its items without changing inventory"
             items: [
               {
                 productId: PRODUCT_ID,
+                requestedQuantity: "2.000",
                 batchNumber: "ORIGINAL-TEST-BATCH",
                 purchaseUnitId: PURCHASE_UNIT_ID,
                 receivedQuantity: "2.000",
                 purchaseUnitConversion: "100.000000",
                 purchasePricePerPurchaseUnit: "100.00",
-                expiryDate: null,
+                expiryDate: EXPIRY_DATE,
                 notes: "Original test item",
 
                 unitPrices: [
@@ -241,12 +246,13 @@ test("updates a draft receipt and replaces its items without changing inventory"
           items: [
             {
               productId: PRODUCT_ID,
+              requestedQuantity: "3.000",
               batchNumber: "UPDATED-TEST-BATCH",
               purchaseUnitId: PURCHASE_UNIT_ID,
               receivedQuantity: "3.000",
               purchaseUnitConversion: "100.000000",
               purchasePricePerPurchaseUnit: "150.00",
-              expiryDate: null,
+              expiryDate: EXPIRY_DATE,
               notes: "Updated test item",
 
               unitPrices: [
@@ -280,6 +286,7 @@ test("updates a draft receipt and replaces its items without changing inventory"
 
     assert.notEqual(updatedItem.id, originalItemId);
     assert.equal(updatedItem.productId, PRODUCT_ID);
+    assert.equal(updatedItem.requestedQuantity.toString(), "3");
     assert.equal(updatedItem.batchNumber, "UPDATED-TEST-BATCH");
     assert.equal(updatedItem.purchaseUnitId, PURCHASE_UNIT_ID);
     assert.equal(Number(updatedItem.receivedQuantity), 3);

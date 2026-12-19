@@ -56,6 +56,12 @@ export const findSalesOrderForPayment = async (
           isActive: true,
         },
       },
+
+      sale: {
+        select: {
+          id: true,
+        },
+      },
     },
   });
 };
@@ -114,16 +120,25 @@ export const findPaymentsForOrder = async (
   });
 };
 
+// --------------------------------------------------
+// ACTIVE PAYMENT QUERIES
+// --------------------------------------------------
+
+const ACTIVE_PAYMENT_STATUSES = [
+  "PENDING",
+  "CONFIRMED",
+];
+
 export const findActivePaymentsForOrder = async (
   orderId,
-  db
+  db = prisma
 ) => {
   return db.payment.findMany({
     where: {
       salesOrderId: orderId,
 
       status: {
-        in: ["PENDING", "CONFIRMED"],
+        in: ACTIVE_PAYMENT_STATUSES,
       },
     },
 
@@ -147,6 +162,46 @@ export const findActivePaymentsForOrder = async (
     ],
   });
 };
+
+export const findActivePaymentsForQuote = async (
+  orderId,
+  quoteFingerprint,
+  db = prisma
+) => {
+  return db.payment.findMany({
+    where: {
+      salesOrderId: orderId,
+      quoteFingerprint,
+
+      status: {
+        in: ACTIVE_PAYMENT_STATUSES,
+      },
+    },
+
+    select: {
+      id: true,
+      salesOrderId: true,
+      saleId: true,
+      status: true,
+      amount: true,
+      quoteFingerprint: true,
+      method: true,
+    },
+
+    orderBy: [
+      {
+        createdAt: "asc",
+      },
+      {
+        id: "asc",
+      },
+    ],
+  });
+};
+
+// --------------------------------------------------
+// PAYMENT LOOKUP
+// --------------------------------------------------
 
 export const findPaymentByIdForOrder = async (
   orderId,
@@ -197,7 +252,7 @@ export const findPaymentByIdForOrder = async (
 
 export const createPayment = async (
   paymentData,
-  db
+  db = prisma
 ) => {
   return db.payment.create({
     data: {
@@ -225,7 +280,7 @@ export const createPayment = async (
 export const updatePaymentStatus = async (
   paymentId,
   updateData,
-  db
+  db = prisma
 ) => {
   return db.payment.update({
     where: {

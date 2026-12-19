@@ -17,15 +17,19 @@ const geistMono = Geist_Mono({
 export const metadata = {
   title: "Woyinetibeb Pharmacy",
   description: "Woyinetibeb Pharmacy management portal",
+  icons: {
+    icon: "/pharmacy-favicon",
+    shortcut: "/pharmacy-favicon",
+  },
 };
 
 export default function RootLayout({ children }) {
   return (
     <html
-  lang="en"
-  data-scroll-behavior="smooth"
-  suppressHydrationWarning
->
+      lang="en"
+      data-scroll-behavior="smooth"
+      suppressHydrationWarning
+    >
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         <Providers>{children}</Providers>
       </body>

@@ -168,27 +168,36 @@ export const findAllSalesOrders = async (options = {}) => {
     orderBy,
 
     include: {
-      _count: {
-        select: {
-          items: true,
-          events: true,
-        },
-      },
-
-      seller: {
-        select: {
-          id: true,
-          username: true,
-        },
-      },
-
-      cashier: {
-        select: {
-          id: true,
-          username: true,
-        },
-      },
+  _count: {
+    select: {
+      items: true,
+      events: true,
     },
+  },
+
+  seller: {
+    select: {
+      id: true,
+      username: true,
+    },
+  },
+
+  cashier: {
+    select: {
+      id: true,
+      username: true,
+    },
+  },
+
+  sale: {
+    select: {
+      id: true,
+      saleNumber: true,
+      soldAt: true,
+      totalAmount: true,
+    },
+  },
+},
   });
 };
 

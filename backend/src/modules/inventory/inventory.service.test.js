@@ -283,19 +283,19 @@ test("identifies products at or below their reorder level", () => {
 // EXPIRING SOON
 // --------------------------------------------------
 
-test("identifies batches expiring within the next 30 days", () => {
+test("identifies batches expiring within the next 3 calendar months", () => {
   const product = createProduct({
     batches: [
       createBatch({
-        id: "batch-30-days",
-        batchNumber: "EXPIRING-30",
+        id: "batch-3-months",
+        batchNumber: "EXPIRING-3-MONTHS",
         expiryDate: createDate(addDays(TODAY, 30)),
       }),
 
       createBatch({
-        id: "batch-31-days",
-        batchNumber: "EXPIRING-31",
-        expiryDate: createDate(addDays(TODAY, 31)),
+        id: "batch-4-months",
+        batchNumber: "EXPIRING-4-MONTHS",
+        expiryDate: createDate(addDays(TODAY, 120)),
       }),
     ],
   });

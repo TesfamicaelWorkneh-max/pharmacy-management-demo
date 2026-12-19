@@ -93,6 +93,26 @@ export const updateStockReceipt = async (req, res, next) => {
 };
 
 // --------------------------------------------------
+// DELETE DRAFT STOCK RECEIPT
+// --------------------------------------------------
+
+export const deleteStockReceipt = async (req, res, next) => {
+  try {
+    const result = await stockReceiptService.deleteStockReceipt(
+  req.params.receiptId
+);
+
+    return res.status(200).json({
+      status: "success",
+      message: "Draft purchase request deleted successfully.",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
 // POST STOCK RECEIPT
 // --------------------------------------------------
 
@@ -115,6 +135,7 @@ export const postStockReceipt = async (req, res, next) => {
     next(error);
   }
 };
+
 // --------------------------------------------------
 // RECORD SUPPLIER PAYMENT
 // --------------------------------------------------

@@ -1,3 +1,4 @@
+
 import { z } from "zod";
 import AppError from "../../utils/appError.js";
 
@@ -12,6 +13,25 @@ const subcategoryNameSchema = z
   .max(80, "Subcategory name cannot exceed 80 characters.");
 
 const uuidSchema = z.string().uuid();
+
+const paginationQuerySchema = z.object({
+  page: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .optional(),
+
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional(),
+
+  search: z.string().trim().max(100).optional(),
+
+  status: z.enum(["ALL", "ACTIVE", "INACTIVE"]).optional(),
+});
 
 // --------------------------------------------------
 // CREATE SUBCATEGORY
@@ -60,6 +80,7 @@ const subcategoryIdSchema = z
 const getSubcategoriesQuerySchema = z
   .object({
     categoryId: uuidSchema.optional(),
+    ...paginationQuerySchema.shape,
   })
   .strict();
 
@@ -71,9 +92,7 @@ export const validateCreateSubcategory = (req, res, next) => {
   const result = createSubcategorySchema.safeParse(req.body);
 
   if (!result.success) {
-    return next(
-      new AppError("Invalid subcategory input.", 400)
-    );
+    return next(new AppError("Invalid subcategory input.", 400));
   }
 
   req.body = result.data;
@@ -105,9 +124,7 @@ export const validateSubcategoryId = (req, res, next) => {
   const result = subcategoryIdSchema.safeParse(req.params);
 
   if (!result.success) {
-    return next(
-      new AppError("Invalid subcategory ID.", 400)
-    );
+    return next(new AppError("Invalid subcategory ID.", 400));
   }
 
   req.params = result.data;
@@ -118,11 +135,7 @@ export const validateSubcategoryId = (req, res, next) => {
 // VALIDATE SUBCATEGORY QUERY
 // --------------------------------------------------
 
-export const validateGetSubcategoriesQuery = (
-  req,
-  res,
-  next
-) => {
+export const validateGetSubcategoriesQuery = (req, res, next) => {
   const result = getSubcategoriesQuerySchema.safeParse(req.query);
 
   if (!result.success) {

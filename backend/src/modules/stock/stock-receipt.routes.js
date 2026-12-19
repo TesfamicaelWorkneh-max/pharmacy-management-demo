@@ -54,9 +54,9 @@ router.get(
 );
 
 // --------------------------------------------------
-// GET STOCK RECEIPT BY ID
-// --------------------------------------------------
 // SUPPLIER PAYMENTS
+// --------------------------------------------------
+
 router.post(
   "/:receiptId/payments",
   authorize("MANAGER"),
@@ -71,6 +71,11 @@ router.get(
   validateStockReceiptId,
   stockReceiptController.getSupplierPayments
 );
+
+// --------------------------------------------------
+// GET STOCK RECEIPT BY ID
+// --------------------------------------------------
+
 router.get(
   "/:receiptId",
   authorize("MANAGER"),
@@ -88,6 +93,17 @@ router.patch(
   validateStockReceiptId,
   validateUpdateStockReceipt,
   stockReceiptController.updateStockReceipt
+);
+
+// --------------------------------------------------
+// DELETE DRAFT STOCK RECEIPT
+// --------------------------------------------------
+
+router.delete(
+  "/:receiptId",
+  authorize("MANAGER"),
+  validateStockReceiptId,
+  stockReceiptController.deleteStockReceipt
 );
 
 // --------------------------------------------------

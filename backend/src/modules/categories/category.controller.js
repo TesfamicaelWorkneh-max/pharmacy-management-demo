@@ -1,3 +1,4 @@
+
 import * as categoryService from "./category.service.js";
 
 // --------------------------------------------------
@@ -19,12 +20,25 @@ export const createCategory = async (req, res) => {
 // --------------------------------------------------
 
 export const getAllCategories = async (req, res) => {
-  const categories = await categoryService.getAllCategories();
+  const result = await categoryService.getAllCategories(req.query);
 
+  // Original lookup response for existing dropdown consumers.
+  if (Array.isArray(result)) {
+    return res.status(200).json({
+      success: true,
+      results: result.length,
+      data: result,
+    });
+  }
+
+  // Paginated management response.
   return res.status(200).json({
     success: true,
-    results: categories.length,
-    data: categories,
+    results: result.pagination.totalRecords,
+    data: {
+      categories: result.categories,
+      pagination: result.pagination,
+    },
   });
 };
 

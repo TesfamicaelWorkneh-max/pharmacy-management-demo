@@ -1,11 +1,15 @@
+
 import * as brandService from "./brand.service.js";
 
+// --------------------------------------------------
+// CREATE BRAND
+// --------------------------------------------------
 
 export const createBrand = async (req, res, next) => {
   try {
     const brand = await brandService.createBrand(req.body);
 
-    res.status(201).json({
+    return res.status(201).json({
       status: "success",
       message: "Brand created successfully.",
       data: { brand },
@@ -15,27 +19,48 @@ export const createBrand = async (req, res, next) => {
   }
 };
 
-// Retrieve all brands.
+// --------------------------------------------------
+// GET ALL BRANDS
+// --------------------------------------------------
+
 export const getAllBrands = async (req, res, next) => {
   try {
-    const brands = await brandService.getAllBrands();
+    const result = await brandService.getAllBrands(req.query);
 
-    res.status(200).json({
+    // Legacy lookup response.
+    if (Array.isArray(result)) {
+      return res.status(200).json({
+        status: "success",
+        results: result.length,
+        data: {
+          brands: result,
+        },
+      });
+    }
+
+    // Paginated management response.
+    return res.status(200).json({
       status: "success",
-      results: brands.length,
-      data: { brands },
+      results: result.pagination.totalRecords,
+      data: {
+        brands: result.brands,
+        pagination: result.pagination,
+      },
     });
   } catch (error) {
     next(error);
   }
 };
 
-// Retrieve one brand.
+// --------------------------------------------------
+// GET BRAND BY ID
+// --------------------------------------------------
+
 export const getBrandById = async (req, res, next) => {
   try {
     const brand = await brandService.getBrandById(req.params.id);
 
-    res.status(200).json({
+    return res.status(200).json({
       status: "success",
       data: { brand },
     });
@@ -44,7 +69,10 @@ export const getBrandById = async (req, res, next) => {
   }
 };
 
-// Update a brand.
+// --------------------------------------------------
+// UPDATE BRAND
+// --------------------------------------------------
+
 export const updateBrand = async (req, res, next) => {
   try {
     const brand = await brandService.updateBrand(
@@ -52,7 +80,7 @@ export const updateBrand = async (req, res, next) => {
       req.body
     );
 
-    res.status(200).json({
+    return res.status(200).json({
       status: "success",
       message: "Brand updated successfully.",
       data: { brand },
@@ -62,12 +90,15 @@ export const updateBrand = async (req, res, next) => {
   }
 };
 
-// Delete a brand.
+// --------------------------------------------------
+// DELETE BRAND
+// --------------------------------------------------
+
 export const deleteBrand = async (req, res, next) => {
   try {
     await brandService.deleteBrand(req.params.id);
 
-    res.status(204).json({
+    return res.status(204).json({
       status: "success",
       data: null,
     });
@@ -75,6 +106,10 @@ export const deleteBrand = async (req, res, next) => {
     next(error);
   }
 };
+
+// --------------------------------------------------
+// DEACTIVATE BRAND
+// --------------------------------------------------
 
 export const deactivateBrand = async (req, res, next) => {
   try {
@@ -89,6 +124,10 @@ export const deactivateBrand = async (req, res, next) => {
     next(error);
   }
 };
+
+// --------------------------------------------------
+// ACTIVATE BRAND
+// --------------------------------------------------
 
 export const activateBrand = async (req, res, next) => {
   try {

@@ -16,6 +16,8 @@ import productRoutes from "./modules/products/product.routes.js";
 import stockRoutes from "./modules/stock/stock-receipt.routes.js";
 import stockAdjustmentRoutes from "./modules/stock/stock-adjustment.routes.js";
 import stockWriteOffRoutes from "./modules/stock/stock-write-off.routes.js";
+import quarantineRoutes from "./modules/quarantine/quarantine.routes.js";
+import batchPriceRoutes from "./modules/stock/batch-price.routes.js";
 import salesOrderRoutes from "./modules/sales-order/sales-order.routes.js";
 import inventoryRoutes from "./modules/inventory/inventory.routes.js";
 import paymentRoutes from "./modules/payment/payment.routes.js";
@@ -24,8 +26,12 @@ import returnsRoutes from "./modules/returns/returns.routes.js";
 import reportsRoutes from "./modules/reports/reports.routes.js";
 import productRequestsRoutes from "./modules/product-requests/product-requests.routes.js";
 import supplierRoutes from "./modules/suppliers/supplier.routes.js";
-
-
+import supplierInvoiceRoutes from "./modules/supplier-invoices/supplier-invoice.routes.js";
+import notificationRoutes from "./modules/notifications/notification.routes.js";
+import websiteAssetRoutes from "./modules/website-assets/website-asset.routes.js";
+import managerProfileImageRoutes from "./modules/website-assets/website-asset.profile.routes.js";
+import publicWebsiteAssetRoutes from "./modules/website-assets/website-asset.public.routes.js";
+import imagekitRoutes from "./modules/imagekit/imagekit.routes.js";
 dotenv.config();
 export const app = express();
 app.use(helmet());
@@ -43,10 +49,14 @@ app.use("/api/categories", categoryRoutes);
 app.use("/api/subcategories", subcategoryRoutes);
 app.use("/api/brands", brandRoutes);
 app.use("/api/products", productRoutes);
-app.use("/api/stock/receipts", stockRoutes);
 app.use("/api/suppliers", supplierRoutes);
+app.use("/api/stock/receipts", stockRoutes);
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/supplier-invoices", supplierInvoiceRoutes);
 app.use("/api/stock/write-offs", stockWriteOffRoutes);
 app.use("/api/stock/adjustments", stockAdjustmentRoutes);
+app.use("/api/stock/quarantine", quarantineRoutes);
+app.use("/api/stock/prices", batchPriceRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/sales-orders", salesOrderRoutes);
 app.use("/api/payments", paymentRoutes);
@@ -54,6 +64,10 @@ app.use("/api/checkout", checkoutRoutes);
 app.use("/api/returns", returnsRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/product-requests", productRequestsRoutes);
+app.use("/api/imagekit", imagekitRoutes);
+app.use("/api/website-assets", websiteAssetRoutes);
+app.use("/api/manager/profile-image", managerProfileImageRoutes);
+app.use("/api/public/website-assets", publicWebsiteAssetRoutes);
 app.get(
   "/api/test/manager",
   authenticate,

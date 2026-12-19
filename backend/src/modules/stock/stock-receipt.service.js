@@ -70,7 +70,7 @@ const validateExpiryAgainstReceivedDate = (
   expiryDate,
   receivedAt
 ) => {
-  if (!expiryDate) return;
+  if (!expiryDate || !receivedAt) return;
 
   const expiry = getDateOnlyString(expiryDate);
   const received = getAddisDateString(receivedAt);
@@ -126,8 +126,18 @@ const calculateProductPurchaseTotal = (items) => {
   let total = 0n;
 
   for (const item of items) {
-    // Each receipt line is rounded to two decimal places
-    // before being added to the invoice.
+    if (
+      item.receivedQuantity === null ||
+      item.receivedQuantity === undefined ||
+      item.purchasePricePerPurchaseUnit === null ||
+      item.purchasePricePerPurchaseUnit === undefined
+    ) {
+      throw new AppError(
+        "Actual received quantities and purchase prices are required to calculate the product purchase total.",
+        400
+      );
+    }
+
     const lineTotal = multiplyDecimals(
       item.receivedQuantity,
       3,
@@ -252,9 +262,9 @@ const getActiveSupplier = async (supplierId, db) => {
   return supplier;
 };
 
- // --------------------------------------------------
- // SUPPLIER PAYMENT CALCULATIONS
- // --------------------------------------------------
+// --------------------------------------------------
+// SUPPLIER PAYMENT CALCULATIONS
+// --------------------------------------------------
 
 const calculateSupplierPaymentSummary = (
   invoiceTotal,
@@ -303,13 +313,12 @@ const lockReceiptProducts = async (items, tx) => {
 };
 
 // --------------------------------------------------
-// RECEIPT ITEM VALIDATION
+// PRODUCT AND UNIT VALIDATION
 // --------------------------------------------------
 
-const validateReceiptItem = async (
+const validatePurchaseRequestItem = async (
   item,
   db,
-  receivedAt,
   { useExistingConversion = false } = {}
 ) => {
   const product =
@@ -324,7 +333,7 @@ const validateReceiptItem = async (
 
   if (!product.isActive) {
     throw new AppError(
-      `Cannot receive stock for inactive product "${product.name}".`,
+      `Cannot create a purchase request for inactive product "${product.name}".`,
       409
     );
   }
@@ -348,7 +357,7 @@ const validateReceiptItem = async (
 
   if (!purchaseUnit.isActive) {
     throw new AppError(
-      "Cannot receive stock using an inactive purchase unit.",
+      "Cannot use an inactive purchase unit.",
       409
     );
   }
@@ -380,14 +389,64 @@ const validateReceiptItem = async (
     );
   }
 
-  const requestedUnitIds = item.unitPrices.map(
+  const conversion = useExistingConversion
+    ? item.purchaseUnitConversion
+    : String(purchaseUnit.conversionToBaseUnit);
+
+  if (!conversion) {
+    throw new AppError(
+      "The purchase unit conversion factor is missing.",
+      400
+    );
+  }
+
+  const conversionValue = toScaledInteger(
+    conversion,
+    6
+  );
+
+  if (conversionValue <= 0n) {
+    throw new AppError(
+      "The purchase unit has an invalid conversion factor.",
+      409
+    );
+  }
+
+  return {
+    ...item,
+    purchaseUnitConversion: String(conversion),
+    baseUnit,
+    purchaseUnit,
+    units,
+  };
+};
+
+// --------------------------------------------------
+// RECEIVING VALIDATION
+// --------------------------------------------------
+
+const validateReceivingFields = async (
+  item,
+  db,
+  receivedAt,
+  options = {}
+) => {
+  const prepared = await validatePurchaseRequestItem(
+    item,
+    db,
+    options
+  );
+
+  const unitPrices = item.unitPrices ?? [];
+
+  const requestedUnitIds = unitPrices.map(
     (unitPrice) => unitPrice.productUnitId
   );
 
   const sellingUnits = [];
 
   for (const unitId of requestedUnitIds) {
-    const unit = units.find(
+    const unit = prepared.units.find(
       (candidate) => candidate.id === unitId
     );
 
@@ -421,7 +480,53 @@ const validateReceiptItem = async (
 
   if (baseUnitPriceCount !== 1) {
     throw new AppError(
-      "Each receipt item must include exactly one selling price for its base unit.",
+      "Each received item must include exactly one selling price for its base unit.",
+      400
+    );
+  }
+
+  if (
+    item.receivedQuantity === undefined ||
+    item.receivedQuantity === null
+  ) {
+    throw new AppError(
+      "Enter the actual received quantity for every item before completing receiving.",
+      400
+    );
+  }
+
+  if (toScaledInteger(item.receivedQuantity, 3) <= 0n) {
+    throw new AppError(
+      "Actual received quantity must be greater than zero.",
+      400
+    );
+  }
+
+  if (!item.batchNumber?.trim()) {
+    throw new AppError(
+      "A batch number is required for every received item.",
+      400
+    );
+  }
+
+  if (
+    item.purchasePricePerPurchaseUnit === undefined ||
+    item.purchasePricePerPurchaseUnit === null
+  ) {
+    throw new AppError(
+      "Enter the purchase price for every received item.",
+      400
+    );
+  }
+
+  if (
+    toScaledInteger(
+      item.purchasePricePerPurchaseUnit,
+      2
+    ) <= 0n
+  ) {
+    throw new AppError(
+      "Purchase price must be greater than zero.",
       400
     );
   }
@@ -431,28 +536,55 @@ const validateReceiptItem = async (
     receivedAt
   );
 
-  const conversion = useExistingConversion
-    ? item.purchaseUnitConversion
-    : String(purchaseUnit.conversionToBaseUnit);
-
-  const conversionValue = toScaledInteger(conversion, 6);
-
-  if (conversionValue <= 0n) {
-    throw new AppError(
-      "The purchase unit has an invalid conversion factor.",
-      409
-    );
-  }
-
   return {
-    ...item,
-    purchaseUnitConversion: conversion,
-    baseUnit,
-    purchaseUnit,
+    ...prepared,
+    unitPrices,
   };
 };
 
-const prepareReceiptItems = async (
+// --------------------------------------------------
+// PREPARE PURCHASE REQUEST ITEMS
+// --------------------------------------------------
+
+const preparePurchaseRequestItems = async (
+  items,
+  db
+) => {
+  const preparedItems = [];
+
+  for (const item of items) {
+    const preparedItem =
+      await validatePurchaseRequestItem(item, db);
+
+    preparedItems.push({
+      productId: item.productId,
+
+      requestedQuantity: item.requestedQuantity,
+
+      purchaseUnitId: item.purchaseUnitId,
+
+      purchaseUnitConversion:
+        preparedItem.purchaseUnitConversion,
+
+      receivedQuantity: null,
+      batchNumber: null,
+      expiryDate: null,
+      purchasePricePerPurchaseUnit: null,
+
+      notes: item.notes ?? null,
+
+      unitPrices: [],
+    });
+  }
+
+  return preparedItems;
+};
+
+// --------------------------------------------------
+// PREPARE RECEIVING ITEMS
+// --------------------------------------------------
+
+const prepareReceivingItems = async (
   items,
   db,
   receivedAt
@@ -460,28 +592,73 @@ const prepareReceiptItems = async (
   const preparedItems = [];
 
   for (const item of items) {
-    const preparedItem = await validateReceiptItem(
-      item,
-      db,
-      receivedAt
-    );
+    const preparedItem =
+      await validateReceivingFields(
+        item,
+        db,
+        receivedAt
+      );
 
     preparedItems.push({
       productId: item.productId,
-      batchNumber: item.batchNumber,
+
+      requestedQuantity: item.requestedQuantity,
+
       purchaseUnitId: item.purchaseUnitId,
-      receivedQuantity: item.receivedQuantity,
+
       purchaseUnitConversion:
         preparedItem.purchaseUnitConversion,
+
+      receivedQuantity: item.receivedQuantity,
+
+      batchNumber: item.batchNumber.trim(),
+
+      expiryDate: item.expiryDate ?? null,
+
       purchasePricePerPurchaseUnit:
         item.purchasePricePerPurchaseUnit,
-      expiryDate: item.expiryDate,
-      notes: item.notes,
-      unitPrices: item.unitPrices,
+
+      notes: item.notes ?? null,
+
+      unitPrices: preparedItem.unitPrices.map(
+        (unitPrice) => ({
+          productUnitId: unitPrice.productUnitId,
+          sellingPrice: unitPrice.sellingPrice,
+        })
+      ),
     });
   }
 
   return preparedItems;
+};
+
+// --------------------------------------------------
+// DETECT RECEIVING DATA
+// --------------------------------------------------
+
+const hasReceivingData = (item) => {
+  return (
+    item.receivedQuantity !== undefined ||
+    item.batchNumber !== undefined ||
+    item.expiryDate !== undefined ||
+    item.purchasePricePerPurchaseUnit !== undefined ||
+    item.unitPrices !== undefined
+  );
+};
+
+const hasCompleteReceivingData = (items) => {
+  return items.every(
+    (item) =>
+      item.receivedQuantity !== null &&
+      item.receivedQuantity !== undefined &&
+      item.batchNumber?.trim() &&
+      item.expiryDate !== undefined &&
+      item.expiryDate !== null &&
+      item.purchasePricePerPurchaseUnit !== null &&
+      item.purchasePricePerPurchaseUnit !== undefined &&
+      Array.isArray(item.unitPrices) &&
+      item.unitPrices.length > 0
+  );
 };
 
 // --------------------------------------------------
@@ -506,7 +683,7 @@ export const getStockReceiptById = async (receiptId) => {
 };
 
 // --------------------------------------------------
-// CREATE STOCK RECEIPT
+// CREATE STOCK RECEIPT PURCHASE REQUEST
 // --------------------------------------------------
 
 export const createStockReceipt = async (
@@ -515,29 +692,32 @@ export const createStockReceipt = async (
 ) => {
   const createdReceipt = await runTransactionWithRetry(
     async (tx) => {
-      const receivedAt =
-        receiptData.receivedAt ?? new Date();
-
-      // Supplier must exist and be active.
       const supplier = await getActiveSupplier(
         receiptData.supplierId,
         tx
       );
 
-      // Lock products before validating their units.
-      await lockReceiptProducts(receiptData.items, tx);
-
-      const preparedItems = await prepareReceiptItems(
+      await lockReceiptProducts(
         receiptData.items,
-        tx,
-        receivedAt
+        tx
       );
 
-      // Calculate invoice values using exact decimal arithmetic.
-      const financials = calculateReceiptFinancials(
-        preparedItems,
-        receiptData
-      );
+      const preparedItems =
+        await preparePurchaseRequestItems(
+          receiptData.items,
+          tx
+        );
+
+      // A new draft is a purchase request.
+      // No actual delivery or invoice prices are recorded here.
+      const financials = {
+        productPurchaseTotal: ZERO_AMOUNT,
+        vatAmount: ZERO_AMOUNT,
+        transportationCost: ZERO_AMOUNT,
+        otherCharges: ZERO_AMOUNT,
+        discountAmount: ZERO_AMOUNT,
+        invoiceTotal: ZERO_AMOUNT,
+      };
 
       return stockReceiptRepository.createStockReceipt(
         {
@@ -546,10 +726,10 @@ export const createStockReceipt = async (
           supplierId: supplier.id,
           supplierName: supplier.name,
 
-          supplierInvoiceNumber:
-            receiptData.supplierInvoiceNumber,
+          supplierInvoiceNumber: null,
 
-          receivedAt,
+          receivedAt: new Date(),
+
           createdById,
 
           ...financials,
@@ -597,11 +777,6 @@ export const updateStockReceipt = async (
       );
     }
 
-    const receivedAt =
-      receiptData.receivedAt ??
-      existingReceipt.receivedAt;
-
-    // A changed supplier must be active.
     let supplierId = existingReceipt.supplierId;
     let supplierName = existingReceipt.supplierName;
 
@@ -615,6 +790,56 @@ export const updateStockReceipt = async (
       supplierName = supplier.name;
     }
 
+    const receivedAt =
+      receiptData.receivedAt ??
+      existingReceipt.receivedAt ??
+      new Date();
+
+    let preparedItems;
+    let productPurchaseTotal = String(
+      existingReceipt.productPurchaseTotal
+    );
+
+    if (receiptData.items !== undefined) {
+      if (!Array.isArray(receiptData.items) || !receiptData.items.length) {
+        throw new AppError(
+          "A stock receipt must contain at least one item.",
+          400
+        );
+      }
+
+      await lockReceiptProducts(
+        receiptData.items,
+        tx
+      );
+
+      const receivingStarted =
+        receiptData.items.some(hasReceivingData);
+
+      if (receivingStarted) {
+        preparedItems = await prepareReceivingItems(
+          receiptData.items,
+          tx,
+          receivedAt
+        );
+
+        // Calculate product purchase total only when every
+        // item has complete actual receiving information.
+        if (hasCompleteReceivingData(preparedItems)) {
+          productPurchaseTotal =
+            calculateProductPurchaseTotal(preparedItems);
+        }
+      } else {
+        preparedItems =
+          await preparePurchaseRequestItems(
+            receiptData.items,
+            tx
+          );
+      }
+    }
+
+    // If the receiving date changes, validate any existing
+    // expiry dates against the new receiving date.
     if (
       receiptData.receivedAt !== undefined &&
       receiptData.items === undefined
@@ -633,45 +858,22 @@ export const updateStockReceipt = async (
       }
     }
 
-    let preparedItems;
-    let productPurchaseTotal;
-
-    if (receiptData.items !== undefined) {
-      await lockReceiptProducts(
-        receiptData.items,
-        tx
-      );
-
-      preparedItems = await prepareReceiptItems(
-        receiptData.items,
-        tx,
-        receivedAt
-      );
-
-      productPurchaseTotal =
-        calculateProductPurchaseTotal(preparedItems);
-    } else {
-      productPurchaseTotal = String(
-        existingReceipt.productPurchaseTotal
-      );
-    }
-
     const charges = {
       vatAmount:
         receiptData.vatAmount ??
-        String(existingReceipt.vatAmount),
+        String(existingReceipt.vatAmount ?? ZERO_AMOUNT),
 
       transportationCost:
         receiptData.transportationCost ??
-        String(existingReceipt.transportationCost),
+        String(existingReceipt.transportationCost ?? ZERO_AMOUNT),
 
       otherCharges:
         receiptData.otherCharges ??
-        String(existingReceipt.otherCharges),
+        String(existingReceipt.otherCharges ?? ZERO_AMOUNT),
 
       discountAmount:
         receiptData.discountAmount ??
-        String(existingReceipt.discountAmount),
+        String(existingReceipt.discountAmount ?? ZERO_AMOUNT),
     };
 
     const financials = {
@@ -683,6 +885,8 @@ export const updateStockReceipt = async (
       financials
     );
 
+    // Supplier invoice details and financial charges are
+    // recorded when actual supplier invoice information arrives.
     return stockReceiptRepository.updateDraftStockReceipt(
       receiptId,
       {
@@ -720,7 +924,6 @@ export const postStockReceipt = async (
   postedById
 ) => {
   await runTransactionWithRetry(async (tx) => {
-    // Lock receipt to prevent concurrent posting.
     await stockReceiptRepository.lockStockReceipt(
       receiptId,
       tx
@@ -743,8 +946,6 @@ export const postStockReceipt = async (
       );
     }
 
-    // Legacy drafts may have no supplier link.
-    // They must be updated with a supplier before posting.
     if (!receipt.supplierId) {
       throw new AppError(
         "Select a supplier before posting this stock receipt.",
@@ -763,6 +964,44 @@ export const postStockReceipt = async (
         "Cannot post a stock receipt without items.",
         400
       );
+    }
+
+    // Every requested item must have complete actual
+    // receiving information before inventory can be posted.
+    for (const item of receiptItems) {
+      if (
+        item.receivedQuantity === null ||
+        item.receivedQuantity === undefined
+      ) {
+        throw new AppError(
+          "Enter the actual received quantity for every requested item before posting.",
+          409
+        );
+      }
+
+      if (!item.batchNumber?.trim()) {
+        throw new AppError(
+          "Enter a batch number for every received item before posting.",
+          409
+        );
+      }
+
+      if (
+        item.purchasePricePerPurchaseUnit === null ||
+        item.purchasePricePerPurchaseUnit === undefined
+      ) {
+        throw new AppError(
+          "Enter the purchase price for every received item before posting.",
+          409
+        );
+      }
+
+      if (!item.expiryDate) {
+        throw new AppError(
+          "Enter the expiry date for every received item before posting.",
+          409
+        );
+      }
     }
 
     const unitPrices =
@@ -799,42 +1038,100 @@ export const postStockReceipt = async (
       tx
     );
 
-    // Revalidate product and unit configuration.
     const validatedItems = [];
 
     for (const item of itemsWithPrices) {
-      const validatedItem = await validateReceiptItem(
-        {
-          productId: item.productId,
-          batchNumber: item.batchNumber,
-          purchaseUnitId: item.purchaseUnitId,
-          receivedQuantity: item.receivedQuantity,
-          purchaseUnitConversion:
-            item.purchaseUnitConversion,
-          purchasePricePerPurchaseUnit:
-            item.purchasePricePerPurchaseUnit,
-          expiryDate: item.expiryDate,
-          notes: item.notes,
+      if (!item.unitPrices.length) {
+        throw new AppError(
+          "Selling prices are required for every received item before posting.",
+          409
+        );
+      }
 
-          unitPrices: item.unitPrices.map(
-            (unitPrice) => ({
-              productUnitId:
-                unitPrice.productUnitId,
-              sellingPrice: unitPrice.sellingPrice,
-            })
-          ),
-        },
-        tx,
-        receipt.receivedAt,
-        {
-          useExistingConversion: true,
-        }
-      );
+      const validatedItem =
+        await validateReceivingFields(
+          {
+            productId: item.productId,
+            requestedQuantity: item.requestedQuantity,
+            batchNumber: item.batchNumber,
+            purchaseUnitId: item.purchaseUnitId,
+            receivedQuantity: item.receivedQuantity,
+            purchaseUnitConversion:
+              item.purchaseUnitConversion,
+            purchasePricePerPurchaseUnit:
+              item.purchasePricePerPurchaseUnit,
+            expiryDate: item.expiryDate,
+            notes: item.notes,
+            unitPrices: item.unitPrices.map(
+              (unitPrice) => ({
+                productUnitId:
+                  unitPrice.productUnitId,
+                sellingPrice: unitPrice.sellingPrice,
+              })
+            ),
+          },
+          tx,
+          receipt.receivedAt,
+          {
+            useExistingConversion: true,
+          }
+        );
 
       validatedItems.push({
         receiptItem: item,
         validatedItem,
       });
+    }
+
+    // --------------------------------------------------
+    // VERIFY INVOICE FINANCIAL TOTALS
+    // --------------------------------------------------
+
+    const productPurchaseTotal =
+      calculateProductPurchaseTotal(itemsWithPrices);
+
+    const financials = calculateReceiptFinancials(
+      itemsWithPrices,
+      {
+        vatAmount: String(receipt.vatAmount ?? ZERO_AMOUNT),
+        transportationCost: String(
+          receipt.transportationCost ?? ZERO_AMOUNT
+        ),
+        otherCharges: String(
+          receipt.otherCharges ?? ZERO_AMOUNT
+        ),
+        discountAmount: String(
+          receipt.discountAmount ?? ZERO_AMOUNT
+        ),
+      }
+    );
+
+    // Ensure the stored product total agrees with the
+    // actual received quantities and purchase prices.
+    if (
+      toScaledInteger(
+        String(receipt.productPurchaseTotal),
+        2
+      ) !==
+      toScaledInteger(productPurchaseTotal, 2)
+    ) {
+      throw new AppError(
+        "The product purchase total does not match the actual received quantities and purchase prices. Update the receipt before posting.",
+        409
+      );
+    }
+
+    if (
+      toScaledInteger(
+        String(receipt.invoiceTotal),
+        2
+      ) !==
+      toScaledInteger(financials.invoiceTotal, 2)
+    ) {
+      throw new AppError(
+        "The supplier invoice total does not match the recorded invoice details. Update the receipt before posting.",
+        409
+      );
     }
 
     // --------------------------------------------------
@@ -849,7 +1146,7 @@ export const postStockReceipt = async (
         receiptItem.expiryDate
       );
 
-      // Convert purchase quantity into base units.
+      // Use actual received quantity, never requested quantity.
       const baseQuantity = multiplyDecimals(
         receiptItem.receivedQuantity,
         3,
@@ -884,8 +1181,9 @@ export const postStockReceipt = async (
         );
       }
 
-      // Purchase cost is based ONLY on the product purchase price.
-      // VAT, transportation and other invoice charges are excluded.
+      // Product purchase cost only.
+      // VAT, transportation and other invoice charges
+      // are excluded from inventory purchase cost and profit.
       const purchasePricePerBaseUnit = divideDecimals(
         receiptItem.purchasePricePerPurchaseUnit,
         2,
@@ -912,7 +1210,6 @@ export const postStockReceipt = async (
         "Purchase price"
       );
 
-      // Create the inventory batch.
       const batch =
         await stockReceiptRepository.createProductBatch(
           {
@@ -922,6 +1219,7 @@ export const postStockReceipt = async (
             status: "ACTIVE",
 
             purchasePrice: purchasePricePerBaseUnit,
+
             sellingPrice: String(
               baseUnitPrice.sellingPrice
             ),
@@ -945,7 +1243,6 @@ export const postStockReceipt = async (
           tx
         );
 
-      // Create the corresponding stock movement.
       await stockReceiptRepository.createStockMovement(
         {
           productId: receiptItem.productId,
@@ -975,7 +1272,6 @@ export const postStockReceipt = async (
       );
     }
 
-    // Mark receipt posted after all inventory operations succeed.
     await stockReceiptRepository.markStockReceiptAsPosted(
       receiptId,
       postedById,
@@ -984,15 +1280,14 @@ export const postStockReceipt = async (
     );
   });
 
-  // Return the complete receipt after transaction commit.
   return stockReceiptRepository.findStockReceiptById(
     receiptId
   );
 };
 
- // --------------------------------------------------
- // RECORD SUPPLIER PAYMENT
- // --------------------------------------------------
+// --------------------------------------------------
+// RECORD SUPPLIER PAYMENT
+// --------------------------------------------------
 
 export const recordSupplierPayment = async (
   receiptId,
@@ -1001,7 +1296,6 @@ export const recordSupplierPayment = async (
 ) => {
   const payment = await runTransactionWithRetry(
     async (tx) => {
-      // Lock receipt to prevent concurrent overpayments.
       await stockReceiptRepository.lockStockReceipt(
         receiptId,
         tx
@@ -1036,7 +1330,6 @@ export const recordSupplierPayment = async (
           tx
         );
 
-      // Use exact decimal arithmetic.
       const invoiceValue = toScaledInteger(
         invoiceTotal,
         2
@@ -1149,4 +1442,96 @@ export const getSupplierPayments = async (receiptId) => {
     paymentCount: totals.paymentCount,
     payments,
   };
+};
+
+ // --------------------------------------------------
+ // DELETE DRAFT STOCK RECEIPT
+ // --------------------------------------------------
+
+// --------------------------------------------------
+// DELETE DRAFT STOCK RECEIPT
+// --------------------------------------------------
+
+export const deleteStockReceipt = async (receiptId) => {
+  return runTransactionWithRetry(async (tx) => {
+    // Prevent concurrent posting or modification.
+    await stockReceiptRepository.lockStockReceipt(
+      receiptId,
+      tx
+    );
+
+    const receipt =
+      await stockReceiptRepository.findStockReceiptForDeletion(
+        receiptId,
+        tx
+      );
+
+    if (!receipt) {
+      throw new AppError(
+        "Stock receipt not found.",
+        404
+      );
+    }
+
+    // Only unposted purchase requests can be deleted.
+    if (receipt.status !== "DRAFT") {
+      throw new AppError(
+        "Only draft purchase requests can be deleted. Posted stock receipts cannot be deleted.",
+        409
+      );
+    }
+
+    // Protect posting history.
+    if (receipt.postedAt) {
+      throw new AppError(
+        "This receipt has posting history and cannot be deleted.",
+        409
+      );
+    }
+
+    // Protect supplier invoice relationships.
+    if (receipt.supplierInvoiceId) {
+      throw new AppError(
+        "This purchase request is connected to a supplier invoice and cannot be deleted. Detach it from the invoice first.",
+        409
+      );
+    }
+
+    // Protect payment history.
+    if (receipt.payments?.length > 0) {
+      throw new AppError(
+        "This purchase request has payment records and cannot be deleted.",
+        409
+      );
+    }
+
+    // Protect inventory batches.
+    const hasCreatedBatches = (receipt.items ?? []).some(
+      (item) => Boolean(item.productBatch)
+    );
+
+    if (hasCreatedBatches) {
+      throw new AppError(
+        "This receipt has created product batches and cannot be deleted.",
+        409
+      );
+    }
+
+    // Delete dependent item prices, items, and receipt
+    // atomically inside the same transaction.
+    const deleted =
+      await stockReceiptRepository.deleteDraftStockReceipt(
+        receiptId,
+        tx
+      );
+
+    return {
+      message: "Draft purchase request deleted successfully.",
+      receipt: {
+        id: deleted.id,
+        receiptNumber: deleted.receiptNumber,
+        status: deleted.status,
+      },
+    };
+  });
 };

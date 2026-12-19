@@ -24,14 +24,14 @@ const PURCHASE_UNIT_ID =
 // TEST HELPERS
 // --------------------------------------------------
 
-const generateReceiptNumber = () => {
-  return `SR-SERVICE-TEST-${randomBytes(5)
+const generateBatchNumber = () => {
+  return `SERVICE-TEST-BATCH-${randomBytes(5)
     .toString("hex")
     .toUpperCase()}`;
 };
 
-const generateBatchNumber = () => {
-  return `SERVICE-TEST-BATCH-${randomBytes(5)
+const generateInvoiceNumber = () => {
+  return `INV-${randomBytes(4)
     .toString("hex")
     .toUpperCase()}`;
 };
@@ -87,8 +87,6 @@ const cleanupReceipt = async (receiptId) => {
     const batchIds = batches.map((batch) => batch.id);
 
     if (batchIds.length > 0) {
-      // Stock movements reference ProductBatch.
-      // Delete movements before deleting their batches.
       await prisma.stockMovement.deleteMany({
         where: {
           productBatchId: {
@@ -97,7 +95,6 @@ const cleanupReceipt = async (receiptId) => {
         },
       });
 
-      // Batch unit prices also reference ProductBatch.
       await prisma.batchUnitPrice.deleteMany({
         where: {
           productBatchId: {
@@ -115,7 +112,6 @@ const cleanupReceipt = async (receiptId) => {
       });
     }
 
-    // Delete receipt-item unit prices before receipt items.
     await prisma.stockReceiptItemUnitPrice.deleteMany({
       where: {
         receiptItemId: {
@@ -153,47 +149,40 @@ const cleanupReceipt = async (receiptId) => {
   }
 };
 
-// Create a standard receipt using the actual service.
-const createTestReceipt = async ({
-  receivedAt = new Date(),
-  expiryDate = null,
+// --------------------------------------------------
+// CREATE PURCHASE REQUEST
+// --------------------------------------------------
+
+const createTestPurchaseRequest = async ({
+  requestedQuantity = "2.000",
+  items,
 } = {}) => {
   const supplier = await createTestSupplier();
 
+  const requestItems = items ?? [
+    {
+      productId: PRODUCT_ID,
+      requestedQuantity,
+      purchaseUnitId: PURCHASE_UNIT_ID,
+      notes: "Stock receipt service integration test",
+    },
+  ];
+
   try {
-    return await stockReceiptService.createStockReceipt(
-      {
-        supplierId: supplier.id,
+    const receipt =
+      await stockReceiptService.createStockReceipt(
+        {
+          supplierId: supplier.id,
+          items: requestItems,
+        },
+        MANAGER_ID
+      );
 
-        supplierInvoiceNumber: `INV-${randomBytes(4)
-          .toString("hex")
-          .toUpperCase()}`,
-
-        receivedAt,
-
-        items: [
-          {
-            productId: PRODUCT_ID,
-            batchNumber: generateBatchNumber(),
-            purchaseUnitId: PURCHASE_UNIT_ID,
-            receivedQuantity: "2.000",
-            purchasePricePerPurchaseUnit: "100.00",
-            expiryDate,
-            notes: "Stock receipt service integration test",
-
-            unitPrices: [
-              {
-                productUnitId: BASE_UNIT_ID,
-                sellingPrice: "2.50",
-              },
-            ],
-          },
-        ],
-      },
-      MANAGER_ID
-    );
+    return {
+      receipt,
+      supplier,
+    };
   } catch (error) {
-    // Receipt creation failed, so remove the unused supplier.
     await prisma.supplier.deleteMany({
       where: {
         id: supplier.id,
@@ -208,11 +197,102 @@ const createTestReceipt = async ({
 };
 
 // --------------------------------------------------
-// SUCCESSFUL STOCK RECEIPT POSTING
+// RECORD ACTUAL DELIVERY
+// --------------------------------------------------
+
+const recordTestDelivery = async (
+  receiptId,
+  {
+    receivedAt = new Date(),
+    expiryDate = new Date("2028-12-31T00:00:00.000Z"),
+    items,
+    supplierInvoiceNumber = generateInvoiceNumber(),
+  } = {}
+) => {
+  const receivingItems = items ?? [
+    {
+      productId: PRODUCT_ID,
+      requestedQuantity: "2.000",
+      purchaseUnitId: PURCHASE_UNIT_ID,
+      receivedQuantity: "2.000",
+      batchNumber: generateBatchNumber(),
+      purchasePricePerPurchaseUnit: "100.00",
+      expiryDate,
+      notes: "Stock receipt service integration test",
+      unitPrices: [
+        {
+          productUnitId: BASE_UNIT_ID,
+          sellingPrice: "2.50",
+        },
+      ],
+    },
+  ];
+
+  await stockReceiptService.updateStockReceipt(receiptId, {
+    supplierInvoiceNumber,
+    receivedAt,
+    items: receivingItems,
+  });
+
+  // Fetch the complete receipt after updating,
+  // matching the frontend's query-refetch behavior.
+  return stockReceiptService.getStockReceiptById(receiptId);
+};
+
+// Create a standard fully received receipt.
+// This helper always follows the new two-stage workflow.
+const createTestReceipt = async ({
+  receivedAt = new Date(),
+  expiryDate = new Date("2028-12-31T00:00:00.000Z"),
+  requestedQuantity = "2.000",
+  receivedQuantity = "2.000",
+} = {}) => {
+  const { receipt, supplier } =
+    await createTestPurchaseRequest({
+      requestedQuantity,
+    });
+
+  try {
+    const updatedReceipt = await recordTestDelivery(
+      receipt.id,
+      {
+        receivedAt,
+        expiryDate,
+        items: [
+          {
+            productId: PRODUCT_ID,
+            requestedQuantity,
+            purchaseUnitId: PURCHASE_UNIT_ID,
+            receivedQuantity,
+            batchNumber: generateBatchNumber(),
+            purchasePricePerPurchaseUnit: "100.00",
+            expiryDate,
+            notes: "Stock receipt service integration test",
+
+            unitPrices: [
+              {
+                productUnitId: BASE_UNIT_ID,
+                sellingPrice: "2.50",
+              },
+            ],
+          },
+        ],
+      }
+    );
+
+    return updatedReceipt;
+  } catch (error) {
+    await cleanupReceipt(receipt.id);
+    throw error;
+  }
+};
+
+// --------------------------------------------------
+// PURCHASE REQUEST CREATION
 // --------------------------------------------------
 
 test(
-  "posts a draft receipt and creates the correct inventory batch",
+  "creates a purchase request without recording delivery or creating inventory",
   async () => {
     let receiptId;
 
@@ -223,22 +303,78 @@ test(
     });
 
     try {
-      const createdReceipt = await createTestReceipt();
+      const { receipt } = await createTestPurchaseRequest({
+        requestedQuantity: "5.000",
+      });
 
-      receiptId = createdReceipt.id;
+      receiptId = receipt.id;
 
       assert.ok(receiptId);
-      assert.equal(createdReceipt.status, "DRAFT");
-      assert.equal(createdReceipt.items.length, 1);
+      assert.equal(receipt.status, "DRAFT");
+      assert.equal(receipt.items.length, 1);
 
-      const receiptItem = createdReceipt.items[0];
+      const item = receipt.items[0];
 
-      assert.equal(
-        Number(receiptItem.purchaseUnitConversion),
-        100
+      assert.equal(Number(item.requestedQuantity), 5);
+      assert.equal(item.receivedQuantity, null);
+      assert.equal(item.batchNumber, null);
+      assert.equal(item.purchasePricePerPurchaseUnit, null);
+      assert.equal(item.expiryDate, null);
+      assert.equal(item.purchaseUnitId, PURCHASE_UNIT_ID);
+
+      assert.equal(receipt.supplierInvoiceNumber, null);
+
+      const batchCount = await prisma.productBatch.count({
+        where: {
+          productId: PRODUCT_ID,
+        },
+      });
+
+      assert.equal(batchCount, initialBatchCount);
+
+      console.log(
+        "Purchase request created without actual delivery information."
       );
 
-      const batchCountAfterDraft =
+      console.log(
+        "No inventory batches were created."
+      );
+    } finally {
+      await cleanupReceipt(receiptId);
+    }
+  }
+);
+
+// --------------------------------------------------
+// SUCCESSFUL STOCK RECEIPT POSTING
+// --------------------------------------------------
+
+test(
+  "records actual delivery and posts the correct inventory batch",
+  async () => {
+    let receiptId;
+
+    const initialBatchCount = await prisma.productBatch.count({
+      where: {
+        productId: PRODUCT_ID,
+      },
+    });
+
+    try {
+      const { receipt } = await createTestPurchaseRequest();
+
+      receiptId = receipt.id;
+
+      assert.equal(receipt.status, "DRAFT");
+      assert.equal(receipt.items.length, 1);
+
+      const requestedItem = receipt.items[0];
+
+      assert.equal(Number(requestedItem.requestedQuantity), 2);
+      assert.equal(requestedItem.receivedQuantity, null);
+
+      // A purchase request must not create inventory.
+      const batchCountAfterRequest =
         await prisma.productBatch.count({
           where: {
             productId: PRODUCT_ID,
@@ -246,7 +382,45 @@ test(
         });
 
       assert.equal(
-        batchCountAfterDraft,
+        batchCountAfterRequest,
+        initialBatchCount
+      );
+
+      // Record actual delivery and supplier invoice details.
+      const updatedReceipt = await recordTestDelivery(
+        receiptId
+      );
+
+      assert.equal(updatedReceipt.status, "DRAFT");
+      assert.equal(updatedReceipt.items.length, 1);
+
+      const receivingItem = updatedReceipt.items[0];
+
+      assert.equal(Number(receivingItem.requestedQuantity), 2);
+      assert.equal(Number(receivingItem.receivedQuantity), 2);
+
+      assert.ok(receivingItem.batchNumber);
+
+      assert.equal(
+        Number(receivingItem.purchasePricePerPurchaseUnit),
+        100
+      );
+
+      assert.equal(
+        updatedReceipt.supplierInvoiceNumber !== null,
+        true
+      );
+
+      // Inventory is still unchanged before posting.
+      const batchCountBeforePosting =
+        await prisma.productBatch.count({
+          where: {
+            productId: PRODUCT_ID,
+          },
+        });
+
+      assert.equal(
+        batchCountBeforePosting,
         initialBatchCount
       );
 
@@ -277,10 +451,12 @@ test(
 
       assert.ok(batch);
 
-      assert.equal(Number(batch.quantityReceived), 200);
-      assert.equal(Number(batch.remainingQuantity), 200);
+      // 2 purchase units × 10 base units = 20 base units.
+      assert.equal(Number(batch.quantityReceived), 20);
+      assert.equal(Number(batch.remainingQuantity), 20);
 
-      assert.equal(Number(batch.purchasePrice), 1);
+      // 100 ETB per purchase unit ÷ 10 = 10 ETB per base unit.
+      assert.equal(Number(batch.purchasePrice), 10);
       assert.equal(Number(batch.sellingPrice), 2.5);
 
       assert.equal(batch.productId, PRODUCT_ID);
@@ -324,11 +500,11 @@ test(
       assert.equal(movement.productBatchId, batch.id);
       assert.equal(movement.movementType, "STOCK_RECEIVED");
 
-      assert.equal(Number(movement.quantityDelta), 200);
+      assert.equal(Number(movement.quantityDelta), 20);
       assert.equal(Number(movement.quantityBefore), 0);
-      assert.equal(Number(movement.quantityAfter), 200);
+      assert.equal(Number(movement.quantityAfter), 20);
 
-      assert.equal(Number(movement.unitCostSnapshot), 1);
+      assert.equal(Number(movement.unitCostSnapshot), 10);
 
       assert.equal(
         movement.referenceType,
@@ -353,6 +529,7 @@ test(
         initialBatchCount + 1
       );
 
+      // Duplicate posting must be rejected.
       await assert.rejects(
         stockReceiptService.postStockReceipt(
           receiptId,
@@ -373,7 +550,6 @@ test(
         initialBatchCount + 1
       );
 
-      // Duplicate posting must not create another movement.
       const movementCountAfterDuplicate =
         await prisma.stockMovement.count({
           where: {
@@ -388,11 +564,92 @@ test(
         postedReceipt.receiptNumber
       );
 
-      console.log("Expected base quantity: 200 tablets.");
-      console.log("Expected purchase price: 1.000000 ETB/tablet.");
-      console.log("Expected selling price: 2.50 ETB/tablet.");
+      console.log("Expected base quantity: 20 units.");
+      console.log("Expected purchase price: 10.00 ETB/base unit.");
+      console.log("Expected selling price: 2.50 ETB/base unit.");
       console.log("Stock movement successfully created.");
       console.log("Duplicate posting correctly rejected.");
+    } finally {
+      await cleanupReceipt(receiptId);
+    }
+  }
+);
+
+// --------------------------------------------------
+// REQUESTED QUANTITY VS ACTUAL RECEIVED QUANTITY
+// --------------------------------------------------
+
+test(
+  "preserves requested quantity and records supplier delivery shortage",
+  async () => {
+    let receiptId;
+
+    try {
+      const { receipt } = await createTestPurchaseRequest({
+        requestedQuantity: "100.000",
+      });
+
+      receiptId = receipt.id;
+
+      assert.equal(
+        Number(receipt.items[0].requestedQuantity),
+        100
+      );
+
+      assert.equal(
+        receipt.items[0].receivedQuantity,
+        null
+      );
+
+      const updatedReceipt = await recordTestDelivery(
+        receiptId,
+        {
+          items: [
+            {
+              productId: PRODUCT_ID,
+              requestedQuantity: "100.000",
+              purchaseUnitId: PURCHASE_UNIT_ID,
+              receivedQuantity: "95.000",
+              batchNumber: generateBatchNumber(),
+              purchasePricePerPurchaseUnit: "100.00",
+              expiryDate: new Date("2028-12-31T00:00:00.000Z"),
+              notes: "Supplier delivered fewer units than requested.",
+
+              unitPrices: [
+                {
+                  productUnitId: BASE_UNIT_ID,
+                  sellingPrice: "2.50",
+                },
+              ],
+            },
+          ],
+        }
+      );
+
+      assert.equal(updatedReceipt.items.length, 1);
+
+      const item = updatedReceipt.items[0];
+
+      assert.equal(Number(item.requestedQuantity), 100);
+      assert.equal(Number(item.receivedQuantity), 95);
+
+      const shortage =
+        Number(item.requestedQuantity) -
+        Number(item.receivedQuantity);
+
+      assert.equal(shortage, 5);
+
+      // Purchase total uses actual quantity:
+      // 95 × 100 ETB = 9,500 ETB.
+      assert.equal(
+        Number(updatedReceipt.productPurchaseTotal),
+        9500
+      );
+
+      console.log("Requested quantity: 100.");
+      console.log("Actual received quantity: 95.");
+      console.log("Supplier shortage: 5.");
+      console.log("Product purchase total: 9,500 ETB.");
     } finally {
       await cleanupReceipt(receiptId);
     }
@@ -423,15 +680,16 @@ test(
     });
 
     try {
-      const createdReceipt = await createTestReceipt({
+      const { receipt } = await createTestPurchaseRequest();
+
+      receiptId = receipt.id;
+
+      // The expiry date is after the historical receiving date,
+      // so recording the delivery should succeed.
+      await recordTestDelivery(receiptId, {
         receivedAt,
         expiryDate,
       });
-
-      receiptId = createdReceipt.id;
-
-      assert.equal(createdReceipt.status, "DRAFT");
-      assert.equal(createdReceipt.items.length, 1);
 
       await assert.rejects(
         stockReceiptService.postStockReceipt(
@@ -608,7 +866,6 @@ test(
 
       assert.equal(savedReceipt.status, "POSTED");
 
-      // Exactly one ledger movement must exist for the batch.
       const movements = await prisma.stockMovement.findMany({
         where: {
           productBatchId: batches[0].id,
@@ -647,14 +904,13 @@ test(
   "rolls back all inventory batches when one item in a multi-item receipt fails",
   async () => {
     let receiptId;
-    let supplier;
 
     const receivedAt = new Date(
       "2025-01-01T00:00:00.000Z"
     );
 
     const validExpiryDate = new Date(
-      "2027-12-31T00:00:00.000Z"
+      "2028-12-31T00:00:00.000Z"
     );
 
     const expiredExpiryDate = new Date(
@@ -662,69 +918,84 @@ test(
     );
 
     try {
-      supplier = await createTestSupplier();
-
-      const createdReceipt =
-        await stockReceiptService.createStockReceipt(
+      const { receipt } = await createTestPurchaseRequest({
+        items: [
           {
-            supplierId: supplier.id,
-
-            supplierInvoiceNumber: `INV-${randomBytes(4)
-              .toString("hex")
-              .toUpperCase()}`,
-
-            receivedAt,
-
-            items: [
-              {
-                productId: PRODUCT_ID,
-                batchNumber: `ROLLBACK-VALID-${randomBytes(4)
-                  .toString("hex")
-                  .toUpperCase()}`,
-                purchaseUnitId: PURCHASE_UNIT_ID,
-                receivedQuantity: "2.000",
-                purchasePricePerPurchaseUnit: "100.00",
-                expiryDate: validExpiryDate,
-                notes: "First item should be rolled back",
-
-                unitPrices: [
-                  {
-                    productUnitId: BASE_UNIT_ID,
-                    sellingPrice: "2.50",
-                  },
-                ],
-              },
-              {
-                productId: PRODUCT_ID,
-                batchNumber: `ROLLBACK-EXPIRED-${randomBytes(4)
-                  .toString("hex")
-                  .toUpperCase()}`,
-                purchaseUnitId: PURCHASE_UNIT_ID,
-                receivedQuantity: "3.000",
-                purchasePricePerPurchaseUnit: "150.00",
-                expiryDate: expiredExpiryDate,
-                notes: "Second item should cause posting failure",
-
-                unitPrices: [
-                  {
-                    productUnitId: BASE_UNIT_ID,
-                    sellingPrice: "3.00",
-                  },
-                ],
-              },
-            ],
+            productId: PRODUCT_ID,
+            requestedQuantity: "2.000",
+            purchaseUnitId: PURCHASE_UNIT_ID,
+            notes: "First item should be rolled back",
           },
-          MANAGER_ID
-        );
+          {
+            productId: PRODUCT_ID,
+            requestedQuantity: "3.000",
+            purchaseUnitId: PURCHASE_UNIT_ID,
+            notes: "Second item should cause posting failure",
+          },
+        ],
+      });
 
-      receiptId = createdReceipt.id;
+      receiptId = receipt.id;
 
-      assert.equal(createdReceipt.status, "DRAFT");
-      assert.equal(createdReceipt.items.length, 2);
+      assert.equal(receipt.status, "DRAFT");
+      assert.equal(receipt.items.length, 2);
 
-      const receiptItemIds = createdReceipt.items.map(
+      // Record both deliveries.
+      const updatedReceipt = await recordTestDelivery(
+        receiptId,
+        {
+          receivedAt,
+          items: [
+            {
+              productId: PRODUCT_ID,
+              requestedQuantity: "2.000",
+              purchaseUnitId: PURCHASE_UNIT_ID,
+              receivedQuantity: "2.000",
+              batchNumber: `ROLLBACK-VALID-${randomBytes(4)
+                .toString("hex")
+                .toUpperCase()}`,
+              purchasePricePerPurchaseUnit: "100.00",
+              expiryDate: validExpiryDate,
+              notes: "First item should be rolled back",
+
+              unitPrices: [
+                {
+                  productUnitId: BASE_UNIT_ID,
+                  sellingPrice: "2.50",
+                },
+              ],
+            },
+            {
+              productId: PRODUCT_ID,
+              requestedQuantity: "3.000",
+              purchaseUnitId: PURCHASE_UNIT_ID,
+              receivedQuantity: "3.000",
+              batchNumber: `ROLLBACK-EXPIRED-${randomBytes(4)
+                .toString("hex")
+                .toUpperCase()}`,
+              purchasePricePerPurchaseUnit: "150.00",
+              expiryDate: expiredExpiryDate,
+              notes: "Second item should cause posting failure",
+
+              unitPrices: [
+                {
+                  productUnitId: BASE_UNIT_ID,
+                  sellingPrice: "3.00",
+                },
+              ],
+            },
+          ],
+        }
+      );
+
+      assert.equal(updatedReceipt.items.length, 2);
+
+      const receiptItemIds = updatedReceipt.items.map(
         (item) => item.id
       );
+
+      // Verify the updated item IDs are used for posting checks.
+      assert.equal(receiptItemIds.length, 2);
 
       const batchesBeforePosting =
         await prisma.productBatch.findMany({
@@ -782,12 +1053,12 @@ test(
 
       assert.equal(
         savedReceipt.items[0].batchNumber,
-        createdReceipt.items[0].batchNumber
+        updatedReceipt.items[0].batchNumber
       );
 
       assert.equal(
         savedReceipt.items[1].batchNumber,
-        createdReceipt.items[1].batchNumber
+        updatedReceipt.items[1].batchNumber
       );
 
       console.log(
@@ -807,21 +1078,10 @@ test(
       );
 
       console.log(
-        "Receipt remained DRAFT with both original items intact."
+        "Receipt remained DRAFT with both receiving records intact."
       );
     } finally {
-      if (receiptId) {
-        await cleanupReceipt(receiptId);
-      } else if (supplier) {
-        await prisma.supplier.deleteMany({
-          where: {
-            id: supplier.id,
-            stockReceipts: {
-              none: {},
-            },
-          },
-        });
-      }
+      await cleanupReceipt(receiptId);
     }
   }
 );
