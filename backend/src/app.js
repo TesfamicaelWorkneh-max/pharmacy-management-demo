@@ -1,3 +1,4 @@
+
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -32,16 +33,19 @@ import websiteAssetRoutes from "./modules/website-assets/website-asset.routes.js
 import managerProfileImageRoutes from "./modules/website-assets/website-asset.profile.routes.js";
 import publicWebsiteAssetRoutes from "./modules/website-assets/website-asset.public.routes.js";
 import imagekitRoutes from "./modules/imagekit/imagekit.routes.js";
+
 dotenv.config();
- export const app = express();
- const allowedOrigins = [
+
+export const app = express();
+
+const allowedOrigins = [
   "http://localhost:3000",
+  "http://localhost:3001",
   "https://pharmacy-management-system-seven-coral.vercel.app",
   "https://pharmacy-management-system-1ge55ntau-tesfamicaels-projects.vercel.app",
-
 ];
-app.use(helmet());
 
+app.use(helmet());
 
 app.use(
   cors({
@@ -50,11 +54,15 @@ app.use(
         return callback(null, true);
       }
 
+      console.error("Blocked by CORS:", origin);
       return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -84,6 +92,7 @@ app.use("/api/imagekit", imagekitRoutes);
 app.use("/api/website-assets", websiteAssetRoutes);
 app.use("/api/manager/profile-image", managerProfileImageRoutes);
 app.use("/api/public/website-assets", publicWebsiteAssetRoutes);
+
 app.get(
   "/api/test/manager",
   authenticate,
@@ -114,5 +123,7 @@ app.get("/health", async (req, res) => {
     });
   }
 });
+
 app.use(globalErrorHandler);
+
 export default app;
