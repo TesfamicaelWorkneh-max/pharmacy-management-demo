@@ -33,11 +33,12 @@ import managerProfileImageRoutes from "./modules/website-assets/website-asset.pr
 import publicWebsiteAssetRoutes from "./modules/website-assets/website-asset.public.routes.js";
 import imagekitRoutes from "./modules/imagekit/imagekit.routes.js";
 dotenv.config();
-export const app = express();
-const allowedOrigins = [
+ export const app = express();
+ const allowedOrigins = [
   "http://localhost:3000",
   "https://pharmacy-management-system-seven-coral.vercel.app",
   "https://pharmacy-management-system-1ge55ntau-tesfamicaels-projects.vercel.app",
+
 ];
 app.use(helmet());
 
@@ -114,3 +115,4 @@ app.get("/health", async (req, res) => {
   }
 });
 app.use(globalErrorHandler);
+export default app;
