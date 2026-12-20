@@ -18,6 +18,10 @@ import {
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { usePublicWebsiteAssets } from "@/features/website-assets/hooks/useWebsiteAssets";
 
+// --------------------------------------------------
+// LOGO WITH SKELETON
+// --------------------------------------------------
+
 function LogoWithSkeleton({ src, alt, width, height, className }) {
   const [loaded, setLoaded] = useState(false);
 
@@ -28,7 +32,7 @@ function LogoWithSkeleton({ src, alt, width, height, className }) {
   return (
     <div className="relative shrink-0">
       {!loaded && (
-        <div className="absolute inset-0 animate-pulse rounded-xl bg-slate-200/80 dark:bg-slate-700/80" />
+        <div className="absolute inset-0 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-700" />
       )}
 
       <Image
@@ -40,7 +44,7 @@ function LogoWithSkeleton({ src, alt, width, height, className }) {
         unoptimized
         onLoad={() => setLoaded(true)}
         onError={() => setLoaded(true)}
-        className={`${className} transition-opacity duration-300 ${
+        className={`${className} transition-opacity duration-500 ${
           loaded ? "opacity-100" : "opacity-0"
         }`}
       />
@@ -63,9 +67,17 @@ export default function LoginForm() {
   const [mounted, setMounted] = useState(false);
   const [heroLoaded, setHeroLoaded] = useState(false);
 
+  // --------------------------------------------------
+  // CLIENT MOUNT
+  // --------------------------------------------------
+
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // --------------------------------------------------
+  // WEBSITE IMAGES
+  // --------------------------------------------------
 
   const websiteAssets = websiteAssetsResponse?.data?.assets || [];
 
@@ -81,15 +93,27 @@ export default function LoginForm() {
 
   const heroUrl = mounted ? uploadedHeroUrl : null;
 
+  // --------------------------------------------------
+  // HERO IMAGE LOADING
+  // --------------------------------------------------
+
   useEffect(() => {
     setHeroLoaded(false);
   }, [heroUrl]);
+
+  // --------------------------------------------------
+  // REDIRECT AUTHENTICATED USERS
+  // --------------------------------------------------
 
   useEffect(() => {
     if (!loading && user) {
       router.replace("/dashboard");
     }
   }, [loading, user, router]);
+
+  // --------------------------------------------------
+  // LOGIN
+  // --------------------------------------------------
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -101,6 +125,7 @@ export default function LoginForm() {
 
     try {
       await login(username.trim().toLowerCase(), password);
+
       router.replace("/dashboard");
     } catch (err) {
       setError(
@@ -110,6 +135,10 @@ export default function LoginForm() {
       setSubmitting(false);
     }
   };
+
+  // --------------------------------------------------
+  // LOADING SCREEN
+  // --------------------------------------------------
 
   if (loading || user) {
     return (
@@ -138,6 +167,10 @@ export default function LoginForm() {
     );
   }
 
+  // --------------------------------------------------
+  // LOGIN PAGE
+  // --------------------------------------------------
+
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-50 px-4 py-8 dark:bg-slate-950 sm:px-6">
       <div className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-emerald-200/40 blur-3xl dark:bg-emerald-900/20" />
@@ -145,32 +178,37 @@ export default function LoginForm() {
       <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-teal-200/40 blur-3xl dark:bg-teal-900/20" />
 
       <div className="relative grid w-full max-w-6xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-200/50 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20 lg:min-h-[650px] lg:grid-cols-2">
-        {/* BRANDING SECTION */}
 
-        <section
-          className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-emerald-800 via-emerald-900 to-slate-950 bg-cover bg-center p-12 text-white lg:flex xl:p-16"
-          style={
-            heroUrl && heroLoaded
-              ? {
-                  backgroundImage: `linear-gradient(rgba(2, 44, 34, 0.35), rgba(2, 6, 23, 0.45)), url("${heroUrl}")`,
-                }
-              : undefined
-          }
-        >
-          {heroUrl && !heroLoaded && (
-            <div className="absolute inset-0 animate-pulse bg-white/10" />
-          )}
+        {/* ==========================================
+            BRANDING SECTION
+        ========================================== */}
+
+        <section className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-emerald-800 via-emerald-900 to-slate-950 p-12 text-white lg:flex xl:p-16">
+
+          {/* HERO IMAGE PLACEHOLDER AND IMAGE */}
 
           {heroUrl && (
-            <img
-              src={heroUrl}
-              alt=""
-              aria-hidden="true"
-              onLoad={() => setHeroLoaded(true)}
-              onError={() => setHeroLoaded(true)}
-              className="hidden"
-            />
+            <div className="absolute inset-0">
+              {!heroLoaded && (
+                <div className="absolute inset-0 animate-pulse bg-emerald-900/70" />
+              )}
+
+              <img
+                src={heroUrl}
+                alt=""
+                aria-hidden="true"
+                onLoad={() => setHeroLoaded(true)}
+                onError={() => setHeroLoaded(true)}
+                className={`h-full w-full object-cover transition-opacity duration-700 ${
+                  heroLoaded ? "opacity-100" : "opacity-0"
+                }`}
+              />
+
+              <div className="absolute inset-0 bg-gradient-to-br from-emerald-950/40 to-slate-950/50" />
+            </div>
           )}
+
+          {/* DECORATIVE CIRCLES */}
 
           <div className="pointer-events-none absolute -right-36 -top-36 h-[450px] w-[450px] rounded-full border border-white/10" />
 
@@ -208,7 +246,9 @@ export default function LoginForm() {
               <br />
               Care.
               <br />
-              <span className="text-emerald-300">Knowledge.</span>
+              <span className="text-emerald-300">
+                Knowledge.
+              </span>
             </h1>
 
             <div className="mt-7 h-1 w-16 rounded-full bg-emerald-400" />
@@ -221,7 +261,9 @@ export default function LoginForm() {
             <div className="mt-10 flex items-center gap-3 text-emerald-200/80">
               <HeartPulse size={22} />
 
-              <span className="text-sm">Healthcare with care.</span>
+              <span className="text-sm">
+                Healthcare with care.
+              </span>
             </div>
           </div>
 
@@ -232,9 +274,12 @@ export default function LoginForm() {
           </p>
         </section>
 
-        {/* LOGIN SECTION */}
+        {/* ==========================================
+            LOGIN SECTION
+        ========================================== */}
 
         <section className="flex flex-col justify-center px-6 py-10 sm:px-12 lg:px-12 xl:px-16">
+
           {/* MOBILE BRAND */}
 
           <div className="mb-10 flex items-center gap-4 lg:hidden">
@@ -272,6 +317,7 @@ export default function LoginForm() {
           {/* LOGIN FORM */}
 
           <form onSubmit={handleSubmit} className="space-y-5">
+
             {/* USERNAME */}
 
             <div>
@@ -336,7 +382,11 @@ export default function LoginForm() {
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
-                  {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                  {showPassword ? (
+                    <EyeOff size={19} />
+                  ) : (
+                    <Eye size={19} />
+                  )}
                 </button>
               </div>
             </div>
@@ -361,12 +411,17 @@ export default function LoginForm() {
             >
               {submitting ? (
                 <>
-                  <LoaderCircle size={19} className="animate-spin" />
+                  <LoaderCircle
+                    size={19}
+                    className="animate-spin"
+                  />
+
                   Signing in...
                 </>
               ) : (
                 <>
                   Sign in
+
                   <ArrowRight
                     size={19}
                     className="transition-transform group-hover:translate-x-1"
