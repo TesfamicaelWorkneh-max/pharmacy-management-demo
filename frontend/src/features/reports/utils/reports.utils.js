@@ -58,19 +58,50 @@ export const getAddisDateString = (date = new Date()) => {
   }).format(date);
 };
 
+// --------------------------------------------------
+// DATE VALIDATION
+// --------------------------------------------------
+
+const isValidDateString = (dateString) => {
+  if (typeof dateString !== "string") return false;
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
+    return false;
+  }
+
+  const [year, month, day] = dateString.split("-").map(Number);
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+};
+
+// --------------------------------------------------
+// ADDIS ABABA DATE CONVERSION
+// --------------------------------------------------
+
 // Convert an HTML date input value into an ISO datetime
 // using the Addis Ababa timezone (+03:00).
+
 export const toAddisStartDate = (dateString) => {
-  if (!dateString) return "";
+  if (!isValidDateString(dateString)) return "";
 
   return new Date(`${dateString}T00:00:00+03:00`).toISOString();
 };
 
 export const toAddisEndDate = (dateString) => {
-  if (!dateString) return "";
+  if (!isValidDateString(dateString)) return "";
 
   return new Date(`${dateString}T23:59:59.999+03:00`).toISOString();
 };
+
+// --------------------------------------------------
+// PAYMENT LABELS
+// --------------------------------------------------
 
 export const PAYMENT_METHOD_LABELS = {
   CASH: "Cash",
@@ -79,17 +110,29 @@ export const PAYMENT_METHOD_LABELS = {
   BANK_TRANSFER: "Bank Transfer",
 };
 
+// --------------------------------------------------
+// RETURN LABELS
+// --------------------------------------------------
+
 export const RETURN_DISPOSITION_LABELS = {
   RESTOCK: "Restocked",
   QUARANTINE: "Quarantined",
   WRITE_OFF: "Written Off",
 };
 
+// --------------------------------------------------
+// REFUND STATUS LABELS
+// --------------------------------------------------
+
 export const REFUND_STATUS_LABELS = {
   PENDING: "Pending",
   PARTIALLY_PAID: "Partially Paid",
   PAID: "Paid",
 };
+
+// --------------------------------------------------
+// CHANGE COLORS
+// --------------------------------------------------
 
 export const getChangeColor = (value) => {
   if (value === null || value === undefined) return "text-gray-500";
@@ -101,6 +144,10 @@ export const getChangeColor = (value) => {
 
   return "text-gray-500";
 };
+
+// --------------------------------------------------
+// PERIOD LABELS
+// --------------------------------------------------
 
 export const getPeriodLabel = (period) => {
   const labels = {
