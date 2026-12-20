@@ -920,3 +920,338 @@ export const getComparison = async (filters) => {
     };
   });
 };
+
+// --------------------------------------------------
+// COMPLETE REPORT EXPORT
+// --------------------------------------------------
+
+
+export const getReportExport = async (filters) => {
+  const dateRange = validateDateRange(filters);
+  const period = getPeriod(filters.period ?? "day");
+
+  return withReportSnapshot(async (tx) => {
+    // ----------------------------------------------
+    // FETCH ALL REQUIRED DATA
+    // ----------------------------------------------
+
+    const [
+      sales,
+      approvedReturns,
+      refundPayouts,
+      confirmedPaymentGroups,
+      productSaleItems,
+      categorySaleItems,
+    ] = await Promise.all([
+      reportsRepository.findSalesForPeriod(dateRange, tx),
+
+      reportsRepository.findApprovedReturnsForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findRefundPayoutsForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.getConfirmedPaymentTotals(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findSaleItemsForProductReport(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findSaleItemsForCategoryReport(
+        dateRange,
+        tx
+      ),
+    ]);
+
+    // ----------------------------------------------
+    // OVERVIEW
+    // ----------------------------------------------
+
+    const salesFinancials = calculateSalesSummary(sales);
+
+    const overview = {
+      period: {
+        startDate: dateRange.startDate,
+        endDate: dateRange.endDate,
+        timeZone: BUSINESS_TIME_ZONE,
+      },
+
+      sales: {
+        saleCount: salesFinancials.saleCount,
+        grossSales: salesFinancials.grossSales,
+        netRevenue: salesFinancials.netRevenue,
+        originalCost: salesFinancials.originalCost,
+        adjustedCost: salesFinancials.adjustedCost,
+        adjustedGrossProfit:
+          salesFinancials.adjustedGrossProfit,
+        approvedReturns:
+          salesFinancials.approvedReturns,
+        restockedCostRecovery:
+          salesFinancials.restockedCostRecovery,
+      },
+
+      returnActivity: calculateReturnActivity(
+        approvedReturns
+      ),
+
+      payments: {
+        byMethod: normalizeConfirmedPaymentGroups(
+          confirmedPaymentGroups
+        ),
+      },
+
+      refundPayouts: {
+        byMethod: calculateRefundPayoutTotals(
+          refundPayouts
+        ),
+
+        totalAmount: sumMoney(
+          refundPayouts.map((refund) => refund.amount)
+        ),
+
+        payoutCount: refundPayouts.length,
+      },
+    };
+
+    // ----------------------------------------------
+    // PROFIT TREND
+    // ----------------------------------------------
+
+    const profitTrend = {
+      period,
+      timeZone: BUSINESS_TIME_ZONE,
+      results: groupSalesByPeriod(sales, period),
+    };
+
+    // ----------------------------------------------
+    // PROFITABILITY SORT HELPER
+    // ----------------------------------------------
+
+    const compareProfitability = (a, b) => {
+      const profitA = moneyToCost(a.adjustedGrossProfit);
+      const profitB = moneyToCost(b.adjustedGrossProfit);
+
+      if (profitA === profitB) {
+        return 0;
+      }
+
+      return profitA > profitB ? -1 : 1;
+    };
+
+    // ----------------------------------------------
+    // PRODUCT PROFITABILITY
+    // ----------------------------------------------
+
+    const productResults = buildProductProfitability(
+      productSaleItems
+    );
+
+    productResults.sort((a, b) => {
+      return (
+        compareProfitability(a, b) ||
+        a.productName.localeCompare(b.productName)
+      );
+    });
+
+    // ----------------------------------------------
+    // CATEGORY PROFITABILITY
+    // ----------------------------------------------
+
+    const categoryResults = buildCategoryProfitability(
+      categorySaleItems
+    );
+
+    categoryResults.sort((a, b) => {
+      return (
+        compareProfitability(a, b) ||
+        a.categoryName.localeCompare(b.categoryName)
+      );
+    });
+
+    // ----------------------------------------------
+    // SALES REPORT
+    // ----------------------------------------------
+
+    const sortedSales = [...sales].sort(
+      (a, b) => new Date(b.soldAt) - new Date(a.soldAt)
+    );
+
+    const salesResults = sortedSales.map((sale) => {
+      const financials = calculateSalesSummary([sale]);
+
+      return {
+        id: sale.id,
+        saleNumber: sale.saleNumber,
+        soldAt: sale.soldAt,
+
+        totalAmount: sale.totalAmount,
+        totalCost: sale.totalCost,
+        grossProfit: sale.grossProfit,
+
+        approvedReturns: financials.approvedReturns,
+        netRevenue: financials.netRevenue,
+
+        adjustedCost: financials.adjustedCost,
+        adjustedGrossProfit:
+          financials.adjustedGrossProfit,
+
+        itemCount: sale.items.length,
+      };
+    });
+
+    // ----------------------------------------------
+    // RETURNS REPORT
+    // ----------------------------------------------
+
+    const sortedReturns = [...approvedReturns].sort(
+      (a, b) =>
+        new Date(b.reviewedAt) - new Date(a.reviewedAt)
+    );
+
+    const returnsReport = {
+      summary: calculateReturnActivity(approvedReturns),
+
+      results: sortedReturns,
+
+      pagination: {
+        page: 1,
+        limit: sortedReturns.length,
+        total: sortedReturns.length,
+        totalPages: sortedReturns.length > 0 ? 1 : 0,
+      },
+
+      refundPayouts: {
+        totalAmount: sumMoney(
+          refundPayouts.map((refund) => refund.amount)
+        ),
+
+        count: refundPayouts.length,
+
+        byMethod: calculateRefundPayoutTotals(
+          refundPayouts
+        ),
+      },
+    };
+
+    // ----------------------------------------------
+    // PERIOD COMPARISON
+    // ----------------------------------------------
+
+    const duration =
+      dateRange.endDate.getTime() -
+      dateRange.startDate.getTime();
+
+    const previousRange = {
+      startDate: new Date(
+        dateRange.startDate.getTime() - duration
+      ),
+
+      endDate: new Date(dateRange.startDate.getTime()),
+    };
+
+    const previousSales =
+      await reportsRepository.findSalesForPeriod(
+        previousRange,
+        tx
+      );
+
+    const current = calculateSalesSummary(sales);
+    const previous = calculateSalesSummary(previousSales);
+
+    const calculateChange = (currentValue, previousValue) => {
+      const currentAmount = Number(currentValue);
+      const previousAmount = Number(previousValue);
+
+      if (previousAmount === 0) {
+        return null;
+      }
+
+      return Number(
+        (
+          ((currentAmount - previousAmount) /
+            Math.abs(previousAmount)) *
+          100
+        ).toFixed(2)
+      );
+    };
+
+    const comparison = {
+      current: {
+        startDate: dateRange.startDate,
+        endDate: dateRange.endDate,
+        ...current,
+      },
+
+      previous: {
+        startDate: previousRange.startDate,
+        endDate: previousRange.endDate,
+        ...previous,
+      },
+
+      changes: {
+        grossSalesPercentage: calculateChange(
+          current.grossSales,
+          previous.grossSales
+        ),
+
+        netRevenuePercentage: calculateChange(
+          current.netRevenue,
+          previous.netRevenue
+        ),
+
+        adjustedGrossProfitPercentage: calculateChange(
+          current.adjustedGrossProfit,
+          previous.adjustedGrossProfit
+        ),
+
+        saleCountPercentage: calculateChange(
+          String(current.saleCount),
+          String(previous.saleCount)
+        ),
+      },
+    };
+
+    // ----------------------------------------------
+    // COMPLETE EXPORT RESPONSE
+    // ----------------------------------------------
+
+    return {
+      period: {
+        startDate: dateRange.startDate,
+        endDate: dateRange.endDate,
+        timeZone: BUSINESS_TIME_ZONE,
+      },
+
+      overview,
+
+      profitTrend,
+
+      comparison,
+
+      productProfitability: {
+        results: productResults,
+        total: productResults.length,
+      },
+
+      categoryProfitability: {
+        results: categoryResults,
+        total: categoryResults.length,
+      },
+
+      salesReport: {
+        results: salesResults,
+        total: salesResults.length,
+      },
+
+      returnsReport,
+    };
+  });
+};

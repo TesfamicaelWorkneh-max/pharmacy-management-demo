@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
 
@@ -22,6 +23,9 @@ import {
   useProfitTrend,
   usePeriodComparison,
 } from "../hooks/useReports";
+
+import { getReportExport } from "../api/reports.api";
+import { generateReportsPdf } from "../utils/generateReportsPdf";
 
 import {
   toAddisStartDate,
@@ -93,7 +97,11 @@ function ReportError({ message, onRetry }) {
 // --------------------------------------------------
 
 export default function ReportsContainer() {
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+
+  const isManager = user?.role === "MANAGER";
+
+  const [isDownloading, setIsDownloading] = useState(false);
 
   // ----------------------------------------------
   // DATE RANGE
@@ -175,6 +183,56 @@ export default function ReportsContainer() {
   });
 
   // ----------------------------------------------
+  // PDF DOWNLOAD
+  // ----------------------------------------------
+
+  const handleDownloadPdf = async () => {
+    if (!isManager) {
+      toast.error("You are not authorized to export reports.");
+      return;
+    }
+
+    if (!accessToken) {
+      toast.error("Your session has expired. Please log in again.");
+      return;
+    }
+
+    if (isDownloading) return;
+
+    try {
+      setIsDownloading(true);
+
+      const exportParams = {
+        ...params,
+        period: trendPeriod,
+      };
+
+      const response = await getReportExport(
+        exportParams,
+        accessToken
+      );
+
+      const reportData = response?.data;
+
+      if (!reportData) {
+        throw new Error("The server returned an empty report.");
+      }
+
+      generateReportsPdf(reportData);
+
+      toast.success("Report PDF downloaded successfully.");
+    } catch (error) {
+      console.error("Report PDF export error:", error);
+
+      toast.error(
+        error?.message || "Unable to generate the report PDF."
+      );
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  // ----------------------------------------------
   // HANDLERS
   // ----------------------------------------------
 
@@ -203,15 +261,24 @@ export default function ReportsContainer() {
 
       {/* HEADER */}
 
-      <ReportsHeader />
+      <div className="flex flex-col gap-3">
+        {isManager ? (
+          <ReportsHeader
+            onDownload={handleDownloadPdf}
+            isDownloading={isDownloading}
+          />
+        ) : (
+          <ReportsHeader />
+        )}
+      </div>
 
       {/* DATE FILTER */}
 
-     <ReportsDateFilter
-  startDate={dateRange.startDate}
-  endDate={dateRange.endDate}
-  onDateChange={setDateRange}
-/>
+      <ReportsDateFilter
+        startDate={dateRange.startDate}
+        endDate={dateRange.endDate}
+        onDateChange={handleDateChange}
+      />
 
       {/* GLOBAL ERROR */}
 

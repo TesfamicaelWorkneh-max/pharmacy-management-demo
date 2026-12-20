@@ -133,3 +133,21 @@ export const getComparison = async (req, res, next) => {
     next(error);
   }
 };
+// --------------------------------------------------
+// COMPLETE REPORT EXPORT
+// --------------------------------------------------
+
+export const getReportExport = async (req, res, next) => {
+  try {
+    const data = await reportsService.getReportExport(
+      req.validatedQuery
+    );
+
+    return res.status(200).json({
+      status: "success",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

@@ -11,6 +11,7 @@ import {
   validateSalesQuery,
   validateReturnsQuery,
   validateComparisonQuery,
+  validateReportExportQuery,
 } from "./reports.validation.js";
 
 import authenticate from "../../middlewares/authenticate.middleware.js";
@@ -77,5 +78,10 @@ router.get(
   validateComparisonQuery,
   reportsController.getComparison,
 );
-
+// COMPLETE REPORT EXPORT
+router.get(
+  "/export",
+  validateReportExportQuery,
+  reportsController.getReportExport
+);
 export default router;

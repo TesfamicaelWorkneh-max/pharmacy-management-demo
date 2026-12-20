@@ -82,6 +82,17 @@ const comparisonQuerySchema = validateDateRange(
 );
 
 // --------------------------------------------------
+// COMPLETE REPORT EXPORT SCHEMA
+// --------------------------------------------------
+
+const reportExportQuerySchema = validateDateRange(
+  z.object({
+    ...dateRangeFields,
+    period: z.enum(["day", "week", "month", "year"]).default("day"),
+  }).strict(),
+);
+
+// --------------------------------------------------
 // VALIDATION MIDDLEWARE
 // --------------------------------------------------
 
@@ -125,3 +136,6 @@ export const validateReturnsQuery =
 
 export const validateComparisonQuery =
   validateQuery(comparisonQuerySchema);
+
+export const validateReportExportQuery =
+  validateQuery(reportExportQuerySchema);

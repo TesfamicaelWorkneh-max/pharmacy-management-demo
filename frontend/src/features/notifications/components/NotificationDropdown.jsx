@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -7,6 +8,8 @@ import {
   Sparkles,
   AlertCircle,
   Trash2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 
 import NotificationItem from "./NotificationItem";
@@ -25,6 +28,8 @@ export default function NotificationDropdown({
   isDeletePending,
   isClearReadPending,
   onClose,
+  soundEnabled,
+  onToggleSound,
 }) {
   const hasReadNotifications = notifications.some(
     (notification) => notification.isRead
@@ -108,6 +113,40 @@ export default function NotificationDropdown({
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-1 sm:w-auto sm:justify-end">
+          {/* Notification sound toggle */}
+
+          <button
+            type="button"
+            onClick={onToggleSound}
+            aria-label={
+              soundEnabled
+                ? "Disable notification sound"
+                : "Enable notification sound"
+            }
+            title={
+              soundEnabled
+                ? "Notification sound on"
+                : "Notification sound off"
+            }
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition ${
+              soundEnabled
+                ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400"
+                : "text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 size={15} />
+            ) : (
+              <VolumeX size={15} />
+            )}
+
+            <span>
+              Sound {soundEnabled ? "On" : "Off"}
+            </span>
+          </button>
+
+          {/* Clear read notifications */}
+
           {hasReadNotifications && (
             <button
               type="button"
@@ -122,6 +161,8 @@ export default function NotificationDropdown({
               </span>
             </button>
           )}
+
+          {/* Mark all notifications as read */}
 
           {unreadCount > 0 && (
             <button

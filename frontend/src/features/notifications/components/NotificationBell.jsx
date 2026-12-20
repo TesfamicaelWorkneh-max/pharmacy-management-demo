@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 
 import {
@@ -13,8 +14,47 @@ import {
 
 import NotificationDropdown from "./NotificationDropdown";
 
+const SOUND_STORAGE_KEY = "pharmacy-notification-sound";
+
+function playNotificationChime(audioContext) {
+  if (!audioContext || audioContext.state !== "running") return;
+
+  const now = audioContext.currentTime;
+
+  const playTone = (frequency, startTime, duration) => {
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(frequency, startTime);
+
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(
+      0.12,
+      startTime + 0.02
+    );
+    gain.gain.exponentialRampToValueAtTime(
+      0.0001,
+      startTime + duration
+    );
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    oscillator.start(startTime);
+    oscillator.stop(startTime + duration);
+  };
+
+  playTone(880, now, 0.18);
+  playTone(1174.66, now + 0.12, 0.25);
+}
+
 export default function NotificationBell() {
   const [open, setOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+
+  const audioContextRef = useRef(null);
+  const previousNotificationIdsRef = useRef(null);
 
   const notificationsQuery = useNotifications();
   const markReadMutation = useMarkNotificationAsRead();
@@ -26,6 +66,83 @@ export default function NotificationBell() {
 
   const notifications = result?.notifications || [];
   const unreadCount = result?.unreadCount || 0;
+
+  // Restore saved sound preference.
+  useEffect(() => {
+    try {
+      setSoundEnabled(
+        localStorage.getItem(SOUND_STORAGE_KEY) === "true"
+      );
+    } catch {
+      setSoundEnabled(false);
+    }
+  }, []);
+
+  // Detect genuinely new notifications.
+  useEffect(() => {
+    if (!result || !Array.isArray(notifications)) return;
+
+    const currentIds = new Set(
+      notifications.map((notification) => notification.id)
+    );
+
+    // First successful load: remember existing notifications.
+    // Don't play sound for old notifications.
+    if (previousNotificationIdsRef.current === null) {
+      previousNotificationIdsRef.current = currentIds;
+      return;
+    }
+
+    const previousIds = previousNotificationIdsRef.current;
+
+    const hasNewNotification = notifications.some(
+      (notification) =>
+        !previousIds.has(notification.id) &&
+        !notification.isRead
+    );
+
+    previousNotificationIdsRef.current = currentIds;
+
+    if (hasNewNotification && soundEnabled) {
+      playNotificationChime(audioContextRef.current);
+    }
+  }, [result, notifications, soundEnabled]);
+
+  // Enable or disable notification sound.
+  const handleToggleSound = async () => {
+    const nextEnabled = !soundEnabled;
+
+    if (nextEnabled) {
+      try {
+        const AudioContextClass =
+          window.AudioContext || window.webkitAudioContext;
+
+        if (!AudioContextClass) return;
+
+        if (!audioContextRef.current) {
+          audioContextRef.current = new AudioContextClass();
+        }
+
+        await audioContextRef.current.resume();
+
+        // Preview the sound when the user enables it.
+        playNotificationChime(audioContextRef.current);
+      } catch {
+        return;
+      }
+    }
+
+    setSoundEnabled(nextEnabled);
+
+    try {
+      localStorage.setItem(
+        SOUND_STORAGE_KEY,
+        String(nextEnabled)
+      );
+    } catch {
+      // Preference remains available for this session.
+    }
+  };
 
   return (
     <div className="relative">
@@ -87,6 +204,8 @@ export default function NotificationBell() {
               isDeletePending={deleteMutation.isPending}
               isClearReadPending={clearReadMutation.isPending}
               onClose={() => setOpen(false)}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
             />
           </div>
         </>

@@ -16,18 +16,44 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
-import {
-  usePublicWebsiteAssets,
-} from "@/features/website-assets/hooks/useWebsiteAssets";
+import { usePublicWebsiteAssets } from "@/features/website-assets/hooks/useWebsiteAssets";
+
+function LogoWithSkeleton({ src, alt, width, height, className }) {
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setLoaded(false);
+  }, [src]);
+
+  return (
+    <div className="relative shrink-0">
+      {!loaded && (
+        <div className="absolute inset-0 animate-pulse rounded-xl bg-slate-200/80 dark:bg-slate-700/80" />
+      )}
+
+      <Image
+        src={src}
+        alt={alt}
+        width={width}
+        height={height}
+        priority
+        unoptimized
+        onLoad={() => setLoaded(true)}
+        onError={() => setLoaded(true)}
+        className={`${className} transition-opacity duration-300 ${
+          loaded ? "opacity-100" : "opacity-0"
+        }`}
+      />
+    </div>
+  );
+}
 
 export default function LoginForm() {
   const router = useRouter();
 
   const { login, user, loading } = useAuth();
 
-  const {
-    data: websiteAssetsResponse,
-  } = usePublicWebsiteAssets();
+  const { data: websiteAssetsResponse } = usePublicWebsiteAssets();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -35,50 +61,35 @@ export default function LoginForm() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [mounted, setMounted] = useState(false);
-
-  // --------------------------------------------------
-  // CLIENT MOUNT
-  // --------------------------------------------------
+  const [heroLoaded, setHeroLoaded] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  // --------------------------------------------------
-  // WEBSITE IMAGES
-  // --------------------------------------------------
-
-  const websiteAssets =
-    websiteAssetsResponse?.data?.assets || [];
+  const websiteAssets = websiteAssetsResponse?.data?.assets || [];
 
   const uploadedLogoUrl =
-    websiteAssets.find(
-      (asset) => asset.key === "LOGO"
-    )?.url || null;
+    websiteAssets.find((asset) => asset.key === "LOGO")?.url || null;
+
+  const uploadedHeroUrl =
+    websiteAssets.find((asset) => asset.key === "SIGN_IN_HERO")?.url || null;
 
   const logoUrl = mounted
     ? uploadedLogoUrl || "/images/logo.jpg"
     : "/images/logo.jpg";
 
-  const heroUrl = mounted
-    ? websiteAssets.find(
-        (asset) => asset.key === "SIGN_IN_HERO"
-      )?.url || null
-    : null;
+  const heroUrl = mounted ? uploadedHeroUrl : null;
 
-  // --------------------------------------------------
-  // REDIRECT AUTHENTICATED USERS
-  // --------------------------------------------------
+  useEffect(() => {
+    setHeroLoaded(false);
+  }, [heroUrl]);
 
   useEffect(() => {
     if (!loading && user) {
       router.replace("/dashboard");
     }
   }, [loading, user, router]);
-
-  // --------------------------------------------------
-  // LOGIN
-  // --------------------------------------------------
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -89,37 +100,26 @@ export default function LoginForm() {
     setSubmitting(true);
 
     try {
-      await login(
-        username.trim().toLowerCase(),
-        password
-      );
-
+      await login(username.trim().toLowerCase(), password);
       router.replace("/dashboard");
     } catch (err) {
       setError(
-        err.message ||
-          "Unable to sign in. Please try again."
+        err.message || "Unable to sign in. Please try again."
       );
     } finally {
       setSubmitting(false);
     }
   };
 
-  // --------------------------------------------------
-  // LOADING SCREEN
-  // --------------------------------------------------
-
   if (loading || user) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
         <div className="flex flex-col items-center gap-4">
-          <Image
+          <LogoWithSkeleton
             src={logoUrl}
             alt="Woyinetibeb Pharmacy"
             width={160}
             height={160}
-            priority
-            unoptimized
             className="h-28 w-28 object-contain"
           />
 
@@ -138,10 +138,6 @@ export default function LoginForm() {
     );
   }
 
-  // --------------------------------------------------
-  // LOGIN PAGE
-  // --------------------------------------------------
-
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-50 px-4 py-8 dark:bg-slate-950 sm:px-6">
       <div className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-emerald-200/40 blur-3xl dark:bg-emerald-900/20" />
@@ -149,21 +145,33 @@ export default function LoginForm() {
       <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-teal-200/40 blur-3xl dark:bg-teal-900/20" />
 
       <div className="relative grid w-full max-w-6xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-200/50 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20 lg:min-h-[650px] lg:grid-cols-2">
-
-        {/* ==========================================
-            BRANDING SECTION
-        ========================================== */}
+        {/* BRANDING SECTION */}
 
         <section
           className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-emerald-800 via-emerald-900 to-slate-950 bg-cover bg-center p-12 text-white lg:flex xl:p-16"
           style={
-            heroUrl
+            heroUrl && heroLoaded
               ? {
                   backgroundImage: `linear-gradient(rgba(2, 44, 34, 0.35), rgba(2, 6, 23, 0.45)), url("${heroUrl}")`,
                 }
               : undefined
           }
         >
+          {heroUrl && !heroLoaded && (
+            <div className="absolute inset-0 animate-pulse bg-white/10" />
+          )}
+
+          {heroUrl && (
+            <img
+              src={heroUrl}
+              alt=""
+              aria-hidden="true"
+              onLoad={() => setHeroLoaded(true)}
+              onError={() => setHeroLoaded(true)}
+              className="hidden"
+            />
+          )}
+
           <div className="pointer-events-none absolute -right-36 -top-36 h-[450px] w-[450px] rounded-full border border-white/10" />
 
           <div className="pointer-events-none absolute -right-20 -top-20 h-[320px] w-[320px] rounded-full border border-white/10" />
@@ -173,14 +181,12 @@ export default function LoginForm() {
           {/* BRAND LOGO */}
 
           <div className="relative z-10 flex items-center gap-5">
-            <Image
+            <LogoWithSkeleton
               src={logoUrl}
               alt="Woyinetibeb Pharmacy"
               width={180}
               height={180}
-              priority
-              unoptimized
-              className="h-24 w-24 shrink-0 object-contain"
+              className="h-24 w-24 object-contain"
             />
 
             <div>
@@ -202,9 +208,7 @@ export default function LoginForm() {
               <br />
               Care.
               <br />
-              <span className="text-emerald-300">
-                Knowledge.
-              </span>
+              <span className="text-emerald-300">Knowledge.</span>
             </h1>
 
             <div className="mt-7 h-1 w-16 rounded-full bg-emerald-400" />
@@ -217,9 +221,7 @@ export default function LoginForm() {
             <div className="mt-10 flex items-center gap-3 text-emerald-200/80">
               <HeartPulse size={22} />
 
-              <span className="text-sm">
-                Healthcare with care.
-              </span>
+              <span className="text-sm">Healthcare with care.</span>
             </div>
           </div>
 
@@ -230,23 +232,18 @@ export default function LoginForm() {
           </p>
         </section>
 
-        {/* ==========================================
-            LOGIN SECTION
-        ========================================== */}
+        {/* LOGIN SECTION */}
 
         <section className="flex flex-col justify-center px-6 py-10 sm:px-12 lg:px-12 xl:px-16">
-
           {/* MOBILE BRAND */}
 
           <div className="mb-10 flex items-center gap-4 lg:hidden">
-            <Image
+            <LogoWithSkeleton
               src={logoUrl}
               alt="Woyinetibeb Pharmacy logo"
               width={120}
               height={120}
-              priority
-              unoptimized
-              className="h-20 w-20 shrink-0 object-contain"
+              className="h-20 w-20 object-contain"
             />
 
             <div>
@@ -274,10 +271,7 @@ export default function LoginForm() {
 
           {/* LOGIN FORM */}
 
-          <form
-            onSubmit={handleSubmit}
-            className="space-y-5"
-          >
+          <form onSubmit={handleSubmit} className="space-y-5">
             {/* USERNAME */}
 
             <div>
@@ -298,9 +292,7 @@ export default function LoginForm() {
                   id="username"
                   type="text"
                   value={username}
-                  onChange={(event) =>
-                    setUsername(event.target.value)
-                  }
+                  onChange={(event) => setUsername(event.target.value)}
                   placeholder="Enter your username"
                   autoComplete="username"
                   required
@@ -330,9 +322,7 @@ export default function LoginForm() {
                   id="password"
                   type={showPassword ? "text" : "password"}
                   value={password}
-                  onChange={(event) =>
-                    setPassword(event.target.value)
-                  }
+                  onChange={(event) => setPassword(event.target.value)}
                   placeholder="Enter your password"
                   autoComplete="current-password"
                   required
@@ -342,21 +332,11 @@ export default function LoginForm() {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setShowPassword((current) => !current)
-                  }
-                  aria-label={
-                    showPassword
-                      ? "Hide password"
-                      : "Show password"
-                  }
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
-                  {showPassword ? (
-                    <EyeOff size={19} />
-                  ) : (
-                    <Eye size={19} />
-                  )}
+                  {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
                 </button>
               </div>
             </div>
@@ -381,17 +361,12 @@ export default function LoginForm() {
             >
               {submitting ? (
                 <>
-                  <LoaderCircle
-                    size={19}
-                    className="animate-spin"
-                  />
-
+                  <LoaderCircle size={19} className="animate-spin" />
                   Signing in...
                 </>
               ) : (
                 <>
                   Sign in
-
                   <ArrowRight
                     size={19}
                     className="transition-transform group-hover:translate-x-1"

@@ -1,6 +1,10 @@
 
 import { apiRequest } from "@/services/api";
 
+// --------------------------------------------------
+// QUERY BUILDER
+// --------------------------------------------------
+
 const buildQuery = (params = {}) => {
   const searchParams = new URLSearchParams();
 
@@ -17,6 +21,10 @@ const buildQuery = (params = {}) => {
   return searchParams.toString();
 };
 
+// --------------------------------------------------
+// GET REQUEST
+// --------------------------------------------------
+
 const get = (endpoint, params, token, signal) => {
   const query = buildQuery(params);
   const url = query ? `${endpoint}?${query}` : endpoint;
@@ -27,6 +35,10 @@ const get = (endpoint, params, token, signal) => {
     signal,
   });
 };
+
+// --------------------------------------------------
+// REPORT ENDPOINTS
+// --------------------------------------------------
 
 export const getReportsOverview = (params, token, signal) =>
   get("/api/reports/overview", params, token, signal);
@@ -48,3 +60,10 @@ export const getReturnsReport = (params, token, signal) =>
 
 export const getPeriodComparison = (params, token, signal) =>
   get("/api/reports/comparison", params, token, signal);
+
+// --------------------------------------------------
+// COMPLETE REPORT EXPORT
+// --------------------------------------------------
+
+export const getReportExport = (params, token, signal) =>
+  get("/api/reports/export", params, token, signal);
