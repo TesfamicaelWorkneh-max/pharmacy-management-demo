@@ -17,6 +17,7 @@ export async function getProducts(params = {}, signal) {
   });
 
   const query = searchParams.toString();
+
   const response = await apiRequest(
     `${BASE_URL}${query ? `?${query}` : ""}`,
     { signal }
@@ -24,15 +25,34 @@ export async function getProducts(params = {}, signal) {
 
   return {
     products: response?.data?.products ?? [],
-    pagination: response?.pagination ?? {
-      page: 1,
-      limit: 20,
-      total: 0,
-      totalPages: 0,
-    },
+    pagination:
+      response?.pagination ??
+      response?.data?.pagination ?? {
+        page: 1,
+        limit: 20,
+        total: 0,
+        totalPages: 0,
+      },
   };
 }
 
+// --------------------------------------------------
+// GET ALL PRODUCTS ACROSS PAGINATED RESULTS
+// --------------------------------------------------
+
+
+// --------------------------------------------------
+// GET ALL PRODUCTS WITHOUT PAGINATION
+// --------------------------------------------------
+
+export async function getAllProducts(signal) {
+  const response = await apiRequest(`${BASE_URL}/all`, {
+    method: "GET",
+    signal,
+  });
+
+  return response?.data?.products ?? [];
+}
 export async function getProductById(id, signal) {
   const response = await apiRequest(`${BASE_URL}/${id}`, { signal });
   return response?.data?.product ?? null;

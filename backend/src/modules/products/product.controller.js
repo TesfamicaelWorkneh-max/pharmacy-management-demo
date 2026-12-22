@@ -43,7 +43,30 @@ export const getAllProducts = async (req, res, next) => {
     next(error);
   }
 };
+// --------------------------------------------------
+// GET ALL PRODUCTS WITHOUT PAGINATION
+// --------------------------------------------------
 
+export const getAllProductsWithoutPagination = async (
+  req,
+  res,
+  next
+) => {
+  try {
+    const products =
+      await productService.getAllProductsWithoutPagination();
+
+    return res.status(200).json({
+      status: "success",
+      results: products.length,
+      data: {
+        products,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 // --------------------------------------------------
 // GET PRODUCT BY ID
 // --------------------------------------------------

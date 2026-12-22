@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useMemo } from "react";
@@ -22,7 +21,7 @@ import {
 } from "@/features/suppliers/hooks/useSuppliers";
 
 import {
-  useProducts,
+  useAllProducts,
   productKeys,
 } from "@/features/products/hooks/useProducts";
 
@@ -58,6 +57,7 @@ const extractInvoice = (response) => {
 
   if (response.invoice) return response.invoice;
   if (response.data?.invoice) return response.data.invoice;
+
   if (response.data?.data?.invoice) {
     return response.data.data.invoice;
   }
@@ -77,9 +77,9 @@ export default function StockReceivingContainer({
 }) {
   const queryClient = useQueryClient();
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // QUERIES
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const receiptsQuery = useStockReceipts();
 
@@ -87,18 +87,16 @@ export default function StockReceivingContainer({
     includeInactive: true,
   });
 
-  const productsQuery = useProducts({
-    page: 1,
-    limit: 100,
-  });
+  // Fetch ALL products using GET /api/products/all.
+  const productsQuery = useAllProducts();
 
   const invoicesQuery = useSupplierInvoices({
     limit: 100,
   });
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // MUTATIONS
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const {
     createReceipt,
@@ -123,9 +121,9 @@ export default function StockReceivingContainer({
     isAttaching: isAttachingInvoice,
   } = useSupplierInvoiceMutations();
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // NORMALIZED DATA
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const receipts = extractList(
     receiptsQuery.data,
@@ -137,10 +135,16 @@ export default function StockReceivingContainer({
     "suppliers"
   );
 
-  const products = extractList(
-    productsQuery.data,
-    "products"
-  );
+  // getAllProducts returns the complete products array.
+  const products = useMemo(() => {
+    const data = productsQuery.data;
+
+    if (Array.isArray(data)) {
+      return data;
+    }
+
+    return extractList(data, "products");
+  }, [productsQuery.data]);
 
   const invoices = extractList(
     invoicesQuery.data,
@@ -156,9 +160,9 @@ export default function StockReceivingContainer({
     [invoices]
   );
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // RECEIPT ACTIONS
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const handleCreate = async (payload) => {
     return createReceipt(payload);
@@ -178,7 +182,6 @@ export default function StockReceivingContainer({
 
     const result = await deleteReceipt(receiptId);
 
-    // Ensure any open details query is cleared.
     await queryClient.removeQueries({
       queryKey: stockReceiptKeys.detail(receiptId),
       exact: true,
@@ -191,9 +194,9 @@ export default function StockReceivingContainer({
     return result;
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // QUICK SUPPLIER CREATION
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const handleCreateSupplier = async (payload) => {
     const result = await createSupplier(payload);
@@ -205,9 +208,9 @@ export default function StockReceivingContainer({
     return result;
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // SUPPLIER INVOICE ACTIONS
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const refreshInvoices = async () => {
     await queryClient.invalidateQueries({
@@ -223,9 +226,9 @@ export default function StockReceivingContainer({
     return result;
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // FIND EXISTING INVOICE BY SUPPLIER + REFERENCE
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const handleFindInvoiceByReference = async ({
     supplierId,
@@ -243,9 +246,9 @@ export default function StockReceivingContainer({
     return extractInvoice(response);
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // REOPEN FINALIZED INVOICE
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const handleReopenInvoice = async (invoiceId, reason) => {
     if (!invoiceId) {
@@ -272,14 +275,11 @@ export default function StockReceivingContainer({
     return extractInvoice(response) || response;
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // ATTACH POSTED RECEIPT TO INVOICE
-  // ------------------------------------------------
+  // --------------------------------------------------
 
-  const handleAttachReceipt = async (
-    invoiceId,
-    receiptId
-  ) => {
+  const handleAttachReceipt = async (invoiceId, receiptId) => {
     if (!invoiceId || !receiptId) {
       throw new Error(
         "A supplier invoice and stock receipt are required."
@@ -303,14 +303,11 @@ export default function StockReceivingContainer({
     return result;
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // POST RECEIPT + ATTACH TO INVOICE
-  // ------------------------------------------------
+  // --------------------------------------------------
 
-  const handlePost = async (
-    receiptId,
-    invoiceId = null
-  ) => {
+  const handlePost = async (receiptId, invoiceId = null) => {
     if (!receiptId) {
       throw new Error("Stock receipt ID is required.");
     }
@@ -364,22 +361,24 @@ export default function StockReceivingContainer({
     }
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // FETCH RECEIPT DETAILS
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const handleFetchReceipt = async (receiptId) => {
     return queryClient.fetchQuery({
       queryKey: stockReceiptKeys.detail(receiptId),
+
       queryFn: ({ signal }) =>
         getStockReceiptById(receiptId, signal),
+
       staleTime: 0,
     });
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // PRICE UPDATES
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const handlePricesUpdated = async () => {
     await Promise.all([
@@ -395,9 +394,9 @@ export default function StockReceivingContainer({
     ]);
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // LOADING / ERROR / RETRY
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   const isLoading =
     receiptsQuery.isLoading ||
@@ -420,9 +419,9 @@ export default function StockReceivingContainer({
     ]);
   };
 
-  // ------------------------------------------------
+  // --------------------------------------------------
   // RENDER
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   return (
     <StockReceivingPage
@@ -432,9 +431,7 @@ export default function StockReceivingContainer({
       invoices={invoices}
       openInvoices={openInvoices}
       isLoading={isLoading}
-      isSaving={
-        isCreatingReceipt || isUpdatingReceipt
-      }
+      isSaving={isCreatingReceipt || isUpdatingReceipt}
       isPosting={isPosting}
       isDeleting={isDeletingReceipt}
       isCreatingSupplier={isCreatingSupplier}

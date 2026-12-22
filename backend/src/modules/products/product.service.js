@@ -81,7 +81,6 @@ const lockAndValidateSubcategory = async (
     return null;
   }
 
-  // Read first to determine which category must be locked.
   const initialSubcategory =
     await productRepository.findSubcategoryById(subcategoryId, tx);
 
@@ -96,7 +95,6 @@ const lockAndValidateSubcategory = async (
     );
   }
 
-  // Category must be locked before its subcategory.
   await categoryRepository.lockCategory(
     initialSubcategory.categoryId,
     tx
@@ -107,7 +105,6 @@ const lockAndValidateSubcategory = async (
     tx
   );
 
-  // Read again after acquiring locks.
   const subcategory =
     await productRepository.findSubcategoryById(subcategoryId, tx);
 
@@ -290,13 +287,11 @@ const validateUniqueUnitBarcodes = async (units, db) => {
 
 export const createProduct = async (productData) => {
   return runTransactionWithRetry(async (tx) => {
-    // 1. Lock and validate the category.
     const category = await lockAndValidateCategory(
       productData.categoryId,
       tx
     );
 
-    // 2. Validate the optional subcategory.
     if (productData.subcategoryId !== undefined) {
       await lockAndValidateSubcategory(
         productData.subcategoryId,
@@ -305,17 +300,14 @@ export const createProduct = async (productData) => {
       );
     }
 
-    // 3. Validate profile-specific details.
     validateDetailsForProfile(
       category.productProfile,
       productData.medicineDetails,
       productData.cosmeticDetails
     );
 
-    // 4. Validate brand.
     await lockAndValidateBrand(productData.brandId, tx);
 
-    // 5. Validate unique values.
     await validateUniqueSku(productData.sku, null, tx);
 
     await validateUniqueUnitBarcodes(
@@ -323,16 +315,16 @@ export const createProduct = async (productData) => {
       tx
     );
 
-    // 6. Create product, profile details and units atomically.
     return productRepository.createProduct(productData, tx);
   });
 };
 
 // --------------------------------------------------
-// GET PRODUCTS
+// GET PRODUCTS - PAGINATED
+// PRODUCT MANAGEMENT
 // --------------------------------------------------
 
-export const getAllProducts = async (query) => {
+export const getAllProducts = async (query = {}) => {
   const {
     page = 1,
     limit = 20,
@@ -357,6 +349,15 @@ export const getAllProducts = async (query) => {
 };
 
 // --------------------------------------------------
+// GET ALL PRODUCTS - WITHOUT PAGINATION
+// STOCK RECEIVING / DROPDOWNS
+// --------------------------------------------------
+
+export const getAllProductsWithoutPagination = async () => {
+  return productRepository.findAllProductsWithoutPagination();
+};
+
+// --------------------------------------------------
 // GET PRODUCT BY ID
 // --------------------------------------------------
 
@@ -376,7 +377,6 @@ export const getProductById = async (id) => {
 
 export const updateProduct = async (id, productData) => {
   return runTransactionWithRetry(async (tx) => {
-    // Initial read determines the current relationships.
     const initialProduct =
       await productRepository.findProductById(id, tx);
 
@@ -387,13 +387,11 @@ export const updateProduct = async (id, productData) => {
     const targetCategoryId =
       productData.categoryId ?? initialProduct.categoryId;
 
-    // Lock both old and new categories in deterministic order.
     await lockCategories(
       [initialProduct.categoryId, targetCategoryId],
       tx
     );
 
-    // Read the target category after locking.
     const targetCategory =
       await productRepository.findCategoryById(
         targetCategoryId,
@@ -414,7 +412,6 @@ export const updateProduct = async (id, productData) => {
       );
     }
 
-    // Do not allow incompatible detail records.
     if (
       targetCategory.productProfile !==
       initialProduct.category.productProfile
@@ -425,18 +422,14 @@ export const updateProduct = async (id, productData) => {
       );
     }
 
-    // Resolve the target subcategory.
     let targetSubcategoryId;
 
     if (productData.subcategoryId !== undefined) {
       targetSubcategoryId = productData.subcategoryId;
     } else if (categoryChanged) {
-      // A previous subcategory may belong to the old category.
-      // Clear it unless the caller explicitly supplies a new one.
       targetSubcategoryId = null;
     }
 
-    // Validate a supplied target subcategory.
     if (
       targetSubcategoryId !== undefined &&
       targetSubcategoryId !== null
@@ -447,7 +440,7 @@ export const updateProduct = async (id, productData) => {
         tx
       );
     }
-    // Validate brand if it is being changed.
+
     if (
       productData.brandId !== undefined &&
       productData.brandId !== null
@@ -455,10 +448,8 @@ export const updateProduct = async (id, productData) => {
       await lockAndValidateBrand(productData.brandId, tx);
     }
 
-    // Lock the product after relationship locks.
     await productRepository.lockProduct(id, tx);
 
-    // Re-read after acquiring locks.
     const existingProduct =
       await productRepository.findProductById(id, tx);
 
@@ -466,7 +457,6 @@ export const updateProduct = async (id, productData) => {
       throw new AppError("Product not found.", 404);
     }
 
-    // Detect concurrent changes to product relationships.
     if (
       existingProduct.categoryId !==
         initialProduct.categoryId ||
@@ -479,7 +469,6 @@ export const updateProduct = async (id, productData) => {
       );
     }
 
-    // Validate the requested details against the actual profile.
     if (targetCategory.productProfile === "MEDICINE") {
       if (productData.cosmeticDetails !== undefined) {
         throw new AppError(
@@ -506,7 +495,6 @@ export const updateProduct = async (id, productData) => {
 
     await validateUniqueSku(productData.sku, id, tx);
 
-    // Build an explicit update payload.
     const updateData = {
       ...productData,
     };
@@ -552,27 +540,25 @@ export const deactivateProduct = async (id) => {
     return productRepository.deactivateProduct(id, tx);
   });
 };
+
 // --------------------------------------------------
 // REACTIVATE PRODUCT
 // --------------------------------------------------
 
 export const reactivateProduct = async (id) => {
   return runTransactionWithRetry(async (tx) => {
-    // 1. Read the product and its current relationships.
     const initialProduct =
       await productRepository.findProductById(id, tx);
 
     if (!initialProduct) {
       throw new AppError("Product not found.", 404);
-    } 
+    }
 
-    // 2. Lock and validate the category.
     await lockAndValidateCategory(
       initialProduct.categoryId,
       tx
     );
 
-    // 3. Lock and validate the optional subcategory.
     if (initialProduct.subcategoryId) {
       await lockAndValidateSubcategory(
         initialProduct.subcategoryId,
@@ -581,7 +567,6 @@ export const reactivateProduct = async (id) => {
       );
     }
 
-    // 4. Lock and validate the optional brand.
     if (initialProduct.brandId) {
       await lockAndValidateBrand(
         initialProduct.brandId,
@@ -589,10 +574,8 @@ export const reactivateProduct = async (id) => {
       );
     }
 
-    // 5. Lock the product after its relationships.
     await productRepository.lockProduct(id, tx);
 
-    // 6. Re-read after acquiring locks.
     const product =
       await productRepository.findProductById(id, tx);
 
@@ -600,7 +583,6 @@ export const reactivateProduct = async (id) => {
       throw new AppError("Product not found.", 404);
     }
 
-    // 7. Detect concurrent relationship changes.
     if (
       product.categoryId !== initialProduct.categoryId ||
       product.subcategoryId !== initialProduct.subcategoryId ||
@@ -612,7 +594,6 @@ export const reactivateProduct = async (id) => {
       );
     }
 
-    // 8. Prevent redundant reactivation.
     if (product.isActive) {
       throw new AppError(
         "Product is already active.",
@@ -620,10 +601,10 @@ export const reactivateProduct = async (id) => {
       );
     }
 
-    // 9. Reactivate the product.
     return productRepository.reactivateProduct(id, tx);
   });
 };
+
 // --------------------------------------------------
 // PRODUCT UNIT HELPERS
 // --------------------------------------------------

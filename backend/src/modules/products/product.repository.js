@@ -365,7 +365,29 @@ export const findAllProducts = async (
 // --------------------------------------------------
 // GET PRODUCT BY ID
 // --------------------------------------------------
+// --------------------------------------------------
+// GET ALL PRODUCTS - NO PAGINATION
+// --------------------------------------------------
 
+export const findAllProductsWithoutPagination = async (
+  filters = {},
+  db = prisma
+) => {
+  const where = buildProductListWhere(filters);
+
+  return db.product.findMany({
+    where,
+    include: productRelations,
+    orderBy: [
+      {
+        name: "asc",
+      },
+      {
+        id: "asc",
+      },
+    ],
+  });
+};
 export const findProductById = async (
   id,
   db = prisma

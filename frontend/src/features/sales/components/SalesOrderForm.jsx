@@ -12,7 +12,7 @@ import {
 import { toast } from "sonner";
 
 import Select from "@/components/ui/Select";
-import { useProducts } from "@/features/products/hooks/useProducts";
+import { useAllProducts } from "@/features/products/hooks/useProducts";
 import { useCreateSalesOrder } from "@/features/sales/hooks/useSales";
 
 const createEmptyItem = () => ({
@@ -62,20 +62,20 @@ export default function SalesOrderForm({
   const [sellerNotes, setSellerNotes] = useState("");
   const [formError, setFormError] = useState("");
 
+  // Load ALL products without pagination.
   const {
     data: productsResponse,
     isLoading: isLoadingProducts,
     isError: isProductsError,
     error: productsError,
-  } = useProducts({
-    page: 1,
-    limit: 100,
-  });
+  } = useAllProducts();
 
   const createOrderMutation = useCreateSalesOrder();
 
   const products = useMemo(() => {
-    const allProducts = productsResponse?.products ?? [];
+    const allProducts = Array.isArray(productsResponse)
+      ? productsResponse
+      : productsResponse?.products ?? [];
 
     return allProducts.filter(
       (product) =>

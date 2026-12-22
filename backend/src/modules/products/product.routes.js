@@ -36,6 +36,11 @@ router
     validateCreateProduct,
     productController.createProduct
   );
+  // GET ALL PRODUCTS WITHOUT PAGINATION
+router.get(
+  "/all",
+  productController.getAllProductsWithoutPagination
+);
 // GET PRODUCT BY ID
 router.get(
   "/:id",
