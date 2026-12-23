@@ -2,7 +2,9 @@
 "use client";
 
 import Select from "@/components/ui/Select";
-import { Package, Trash2 } from "lucide-react";
+import { Package, Trash2, CalendarDays, X } from "lucide-react";
+import DatePicker from "react-datepicker";
+import "react-datepicker/dist/react-datepicker.css";
 
 // --------------------------------------------------
 // HELPERS
@@ -35,6 +37,32 @@ const formatQuantity = (value) =>
     minimumFractionDigits: 0,
     maximumFractionDigits: 3,
   });
+
+// --------------------------------------------------
+// DATE HELPERS
+// --------------------------------------------------
+
+const parseDate = (value) => {
+  if (!value) return null;
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+
+  const date = new Date(`${value.toString().slice(0, 10)}T00:00:00`);
+
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const formatDateForPayload = (date) => {
+  if (!date) return "";
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+};
 
 // --------------------------------------------------
 // COMPONENT
@@ -103,6 +131,16 @@ export default function StockReceiptItemForm({
       expiryDate: "",
       unitPrices: [],
     });
+  };
+
+  // ------------------------------------------------
+  // EXPIRY DATE
+  // ------------------------------------------------
+
+  const expiryDate = parseDate(item.expiryDate);
+
+  const handleExpiryDateChange = (date) => {
+    update("expiryDate", formatDateForPayload(date));
   };
 
   // ------------------------------------------------
@@ -365,19 +403,41 @@ export default function StockReceiptItemForm({
               />
             </div>
 
+            {/* REACT DATE PICKER */}
+
             <div>
               <label className={labelClass}>
                 Expiry date (if applicable)
               </label>
 
-              <input
-                type="date"
-                className={inputClass}
-                value={item.expiryDate || ""}
-                onChange={(event) =>
-                  update("expiryDate", event.target.value)
-                }
-              />
+              <div className="relative">
+                <DatePicker
+                  selected={expiryDate}
+                  onChange={handleExpiryDateChange}
+                  dateFormat="dd/MM/yyyy"
+                  placeholderText="Select expiry date"
+                  showMonthDropdown
+                  showYearDropdown
+                  dropdownMode="select"
+                  minDate={new Date()}
+                  isClearable
+                  clearButtonClassName="!right-10"
+                  customInput={
+                    <input
+                      type="text"
+                      readOnly
+                      className={`${inputClass} cursor-pointer pr-10`}
+                    />
+                  }
+                  calendarClassName="stock-expiry-calendar"
+                  wrapperClassName="w-full"
+                />
+
+                <CalendarDays
+                  size={17}
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                />
+              </div>
 
               <p className="mt-1 text-[11px] text-gray-400">
                 Leave empty if this product does not expire.

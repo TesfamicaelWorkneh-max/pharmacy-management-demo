@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle, UserPlus, Save } from "lucide-react";
 
+import Select from "@/components/ui/Select";
 import { EMPLOYEE_ROLES } from "../utils/employee.utils";
 
 export default function EmployeeForm({
@@ -26,6 +27,14 @@ export default function EmployeeForm({
 
   const isCreate = mode === "create";
 
+  const roleOptions = EMPLOYEE_ROLES.map((item) => ({
+    value: item.value,
+    label: item.label,
+  }));
+
+  const selectedRole =
+    roleOptions.find((option) => option.value === role) || null;
+
   const handleSubmit = async (event) => {
     event.preventDefault();
 
@@ -44,6 +53,8 @@ export default function EmployeeForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      {/* USERNAME */}
+
       <div>
         <label
           htmlFor="employee-username"
@@ -66,8 +77,12 @@ export default function EmployeeForm({
         />
       </div>
 
+      {/* CREATE-ONLY FIELDS */}
+
       {isCreate && (
         <>
+          {/* PASSWORD */}
+
           <div>
             <label
               htmlFor="employee-password"
@@ -90,29 +105,21 @@ export default function EmployeeForm({
             />
           </div>
 
-          <div>
-            <label
-              htmlFor="employee-role"
-              className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Employee role
-            </label>
+          {/* ROLE */}
 
-            <select
-              id="employee-role"
-              value={role}
-              onChange={(event) => setRole(event.target.value)}
-              className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition focus:border-green-600 focus:ring-2 focus:ring-green-600/15 dark:border-gray-700 dark:bg-gray-950 dark:text-white"
-            >
-              {EMPLOYEE_ROLES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Select
+            label="Employee role"
+            options={roleOptions}
+            value={selectedRole}
+            onChange={(option) => setRole(option?.value || "CASHIER")}
+            placeholder="Select employee role..."
+            isSearchable={false}
+            isClearable={false}
+          />
         </>
       )}
+
+      {/* ERROR */}
 
       {error && (
         <div
@@ -122,6 +129,8 @@ export default function EmployeeForm({
           {error}
         </div>
       )}
+
+      {/* ACTIONS */}
 
       <div className="flex flex-col-reverse gap-2 border-t border-gray-100 pt-4 sm:flex-row sm:justify-end dark:border-gray-800">
         <button

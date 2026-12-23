@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
@@ -239,7 +238,6 @@ function ValuationBreakdown({ breakdown, currency }) {
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-6">
-      {/* HEADER */}
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
@@ -269,7 +267,6 @@ function ValuationBreakdown({ breakdown, currency }) {
         </div>
       </div>
 
-      {/* RECHARTS BAR CHART */}
       <div className="w-full">
         <div className="mb-3 flex items-center justify-between">
           <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
@@ -354,7 +351,6 @@ function ValuationBreakdown({ breakdown, currency }) {
         </div>
       </div>
 
-      {/* CHART LEGEND */}
       <div className="mt-5 grid grid-cols-1 gap-3 border-t border-gray-100 pt-5 dark:border-gray-800 sm:grid-cols-2 lg:grid-cols-3">
         {chartItems.map((item) => (
           <div
@@ -383,7 +379,6 @@ function ValuationBreakdown({ breakdown, currency }) {
         ))}
       </div>
 
-      {/* TOTAL */}
       <div className="mt-5 flex flex-col gap-2 border-t border-gray-200 pt-4 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -1211,13 +1206,86 @@ export default function InventoryValuation() {
     { id: "BATCHES", label: "By Batch" },
   ];
 
-  // SUMMARY LOADING
+  // SUMMARY LOADING SKELETON
   if (summaryPending && !summary) {
     return (
-      <div className="flex min-h-64 items-center justify-center">
-        <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-          <RefreshCw size={17} className="animate-spin" />
-          Loading inventory valuation...
+      <div className="space-y-6 animate-pulse">
+        {/* HEADER SKELETON */}
+        <div className="space-y-2">
+          <div className="h-6 w-48 rounded-lg bg-gray-200 dark:bg-gray-800" />
+          <div className="h-4 w-72 max-w-full rounded bg-gray-100 dark:bg-gray-800/70" />
+          <div className="h-3 w-40 rounded bg-gray-100 dark:bg-gray-800/70" />
+        </div>
+
+        {/* NAVIGATION SKELETON */}
+        <div className="flex gap-5 border-b border-gray-200 pb-3 dark:border-gray-800">
+          {[20, 24, 24, 20].map((width, index) => (
+            <div
+              key={index}
+              className="h-4 rounded bg-gray-200 dark:bg-gray-800"
+              style={{ width: `${width * 4}px` }}
+            />
+          ))}
+        </div>
+
+        {/* STAT CARDS SKELETON */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, index) => (
+            <div
+              key={index}
+              className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1 space-y-3">
+                  <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-800" />
+                  <div className="h-7 w-36 max-w-full rounded bg-gray-200 dark:bg-gray-800" />
+                  <div className="h-3 w-40 max-w-full rounded bg-gray-100 dark:bg-gray-800/70" />
+                </div>
+
+                <div className="h-10 w-10 shrink-0 rounded-xl bg-gray-200 dark:bg-gray-800" />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* CHART SKELETON */}
+        <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-6">
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-2">
+              <div className="h-5 w-48 rounded bg-gray-200 dark:bg-gray-800" />
+              <div className="h-4 w-64 max-w-full rounded bg-gray-100 dark:bg-gray-800/70" />
+            </div>
+
+            <div className="h-14 w-40 rounded-lg bg-gray-100 dark:bg-gray-800/70" />
+          </div>
+
+          <div className="h-[300px] rounded-lg bg-gray-100 dark:bg-gray-800/50 sm:h-[340px]" />
+
+          <div className="mt-5 grid grid-cols-1 gap-3 border-t border-gray-100 pt-5 dark:border-gray-800 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 5 }).map((_, index) => (
+              <div
+                key={index}
+                className="flex gap-3 rounded-lg bg-gray-100 p-3 dark:bg-gray-800/60"
+              >
+                <div className="h-3 w-3 shrink-0 rounded-full bg-gray-200 dark:bg-gray-700" />
+
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-28 rounded bg-gray-200 dark:bg-gray-700" />
+                  <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-700" />
+                  <div className="h-3 w-20 rounded bg-gray-200 dark:bg-gray-700" />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-5 flex items-center justify-between border-t border-gray-200 pt-4 dark:border-gray-800">
+            <div className="space-y-2">
+              <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-800" />
+              <div className="h-3 w-48 rounded bg-gray-100 dark:bg-gray-800/70" />
+            </div>
+
+            <div className="h-6 w-32 rounded bg-gray-200 dark:bg-gray-800" />
+          </div>
         </div>
       </div>
     );

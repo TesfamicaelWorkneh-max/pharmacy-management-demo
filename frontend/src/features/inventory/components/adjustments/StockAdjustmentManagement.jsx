@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
@@ -24,7 +23,6 @@ import {
   Plus,
   Pencil,
   Send,
-  Loader2,
 } from "lucide-react";
 
 import { toast } from "sonner";
@@ -378,10 +376,9 @@ function AdjustmentMobileCard({
             className="col-span-2 inline-flex items-center justify-center gap-2 rounded-xl bg-green-600 px-3 py-3 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isPosting ? (
-              <>
-                <Loader2 size={16} className="animate-spin" />
-                Posting adjustment...
-              </>
+              <div className="w-full max-w-[180px]">
+                <LoadingSkeleton rows={1} />
+              </div>
             ) : (
               <>
                 <Send size={16} />
@@ -580,10 +577,9 @@ function AdjustmentTable({
                           className={`${actionButtonClass} bg-green-600 text-white hover:bg-green-700`}
                         >
                           {isPosting ? (
-                            <>
-                              <Loader2 size={14} className="animate-spin" />
-                              Posting
-                            </>
+                            <div className="w-16">
+                              <LoadingSkeleton rows={1} />
+                            </div>
                           ) : (
                             <>
                               <Send size={14} />
@@ -1881,11 +1877,12 @@ export default function StockAdjustmentManagement() {
         )}
       </div>
 
+      {/* REFRESH SKELETON */}
+
       {!isPending && !isError && isFetching && (
-        <p className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-          <RefreshCw size={13} className="animate-spin" />
-          Updating adjustments...
-        </p>
+        <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+          <LoadingSkeleton rows={2} />
+        </div>
       )}
 
       {selectedAdjustmentId && (
