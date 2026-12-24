@@ -1,23 +1,28 @@
 
 import bcrypt from "bcrypt";
 import { prisma } from "../src/config/database.js";
-import dotenv from "dotenv";
-dotenv.config();
+
 const employees = [
   {
     username: "manager",
     role: "MANAGER",
-    password: process.env.SEED_MANAGER_PASSWORD,
+    password:
+      process.env.DEMO_MANAGER_PASSWORD ||
+      process.env.SEED_MANAGER_PASSWORD,
   },
   {
     username: "cashier",
     role: "CASHIER",
-    password: process.env.SEED_CASHIER_PASSWORD,
+    password:
+      process.env.DEMO_CASHIER_PASSWORD ||
+      process.env.SEED_CASHIER_PASSWORD,
   },
   {
     username: "seller",
     role: "SELLER",
-    password: process.env.SEED_SELLER_PASSWORD,
+    password:
+      process.env.DEMO_SELLER_PASSWORD ||
+      process.env.SEED_SELLER_PASSWORD,
   },
 ];
 
@@ -25,23 +30,32 @@ const seedUsers = async () => {
   for (const employee of employees) {
     if (!employee.password) {
       throw new Error(
-        `Missing seed password for ${employee.username}`
+        `Missing password for ${employee.username}`
       );
     }
 
-    if (Buffer.byteLength(employee.password, "utf8") > 72) {
+    if (
+      Buffer.byteLength(employee.password, "utf8") > 72
+    ) {
       throw new Error(
         `Password for ${employee.username} exceeds 72 UTF-8 bytes`
       );
     }
 
-    const passwordHash = await bcrypt.hash(employee.password, 12);
+    const passwordHash = await bcrypt.hash(
+      employee.password,
+      12
+    );
 
     await prisma.user.upsert({
       where: {
         username: employee.username,
       },
-      update: {},
+      update: {
+        passwordHash,
+        role: employee.role,
+        isActive: true,
+      },
       create: {
         username: employee.username,
         passwordHash,
@@ -50,13 +64,15 @@ const seedUsers = async () => {
       },
     });
 
-    console.log(`Seeded account: ${employee.username}`);
+    console.log(
+      `Created or updated demo account: ${employee.username}`
+    );
   }
 };
 
 try {
   await seedUsers();
-  console.log("Development users seeded successfully.");
+  console.log("Demo users seeded successfully.");
 } catch (error) {
   console.error("Seeding failed:", error);
   process.exitCode = 1;
