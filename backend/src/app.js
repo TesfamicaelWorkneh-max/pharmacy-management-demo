@@ -41,7 +41,7 @@ export const app = express();
 const allowedOrigins = [
   "http://localhost:3000",
   "http://localhost:3001",
- " https://pharmashowcase.vercel.app/",
+ " https://pharmashowcase.vercel.app",
   "https://pharmacy-management-system-seven-coral.vercel.app",
   "https://pharmacy-management-system-1ge55ntau-tesfamicaels-projects.vercel.app",
 ];
