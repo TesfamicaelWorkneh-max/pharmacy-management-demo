@@ -30,8 +30,12 @@ import supplierRoutes from "./modules/suppliers/supplier.routes.js";
 import supplierInvoiceRoutes from "./modules/supplier-invoices/supplier-invoice.routes.js";
 import notificationRoutes from "./modules/notifications/notification.routes.js";
 import websiteAssetRoutes from "./modules/website-assets/website-asset.routes.js";
+import expenseCategoryRoutes from "./modules/expense-categories/expense-category.routes.js";
+
+
 import managerProfileImageRoutes from "./modules/website-assets/website-asset.profile.routes.js";
 import publicWebsiteAssetRoutes from "./modules/website-assets/website-asset.public.routes.js";
+import expenseRoutes from "./modules/expenses/expense.routes.js";
 import imagekitRoutes from "./modules/imagekit/imagekit.routes.js";
 
 dotenv.config();
@@ -90,6 +94,8 @@ app.use("/api/returns", returnsRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/product-requests", productRequestsRoutes);
 app.use("/api/imagekit", imagekitRoutes);
+app.use("/api/expenses", expenseRoutes);
+app.use("/api/expense-categories", expenseCategoryRoutes);
 app.use("/api/website-assets", websiteAssetRoutes);
 app.use("/api/manager/profile-image", managerProfileImageRoutes);
 app.use("/api/public/website-assets", publicWebsiteAssetRoutes);

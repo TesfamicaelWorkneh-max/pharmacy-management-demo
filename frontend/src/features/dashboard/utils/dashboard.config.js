@@ -1,62 +1,49 @@
 
 import {
   LayoutDashboard,
+  Package,
+  BookOpen,
+  TrendingUp,
+  Boxes,
+  BarChart3,
+  FileSpreadsheet,
   Users,
   Settings,
-  ShieldCheck,
   ShoppingCart,
-  PackageCheck,
-  Package,
-  Layers3,
-  Building2,
-  Truck,
-  ReceiptText,
-  Boxes,
-  ClipboardList,
   RotateCcw,
-  BarChart3,
-  MessageSquarePlus,
+  Truck,
+  ClipboardList,
+  Receipt,
+  Wallet,
+  Tags,
 } from "lucide-react";
+
+// --------------------------------------------------
+// ROLE DETAILS
+// --------------------------------------------------
 
 export const roleDetails = {
   MANAGER: {
-    title: "Manager Dashboard",
-    description: "Manage employee accounts and pharmacy access.",
-    icon: ShieldCheck,
-    welcome: "Manage your pharmacy team with confidence.",
-    features: [
-      "Create and manage employee accounts",
-      "Control account access and permissions",
-      "Maintain secure staff credentials",
-    ],
+    label: "Manager",
+    description: "Manage pharmacy operations and business performance.",
   },
 
   CASHIER: {
-    title: "Cashier Dashboard",
-    description: "Your cashier account and personal workspace.",
-    icon: ShoppingCart,
-    welcome: "Welcome to your cashier workspace.",
-    features: [
-      "Access your personal pharmacy account",
-      "Keep your login credentials up to date",
-      "Contact your manager for account assistance",
-    ],
+    label: "Cashier",
+    description: "Manage checkout and customer sales.",
   },
 
   SELLER: {
-    title: "Seller Dashboard",
-    description: "Your seller account and personal workspace.",
-    icon: PackageCheck,
-    welcome: "Welcome to your seller workspace.",
-    features: [
-      "Access your personal pharmacy account",
-      "Keep your login credentials up to date",
-      "Contact your manager for account assistance",
-    ],
+    label: "Seller",
+    description: "Manage products and sales orders.",
   },
 };
 
-export const getDashboardNavigation = (role) => [
+// --------------------------------------------------
+// COMMON NAVIGATION
+// --------------------------------------------------
+
+const commonNavigation = [
   {
     id: "overview",
     label: "Overview",
@@ -70,74 +57,145 @@ export const getDashboardNavigation = (role) => [
   {
     id: "productReferences",
     label: "Product References",
-    icon: Layers3,
+    icon: BookOpen,
   },
   {
     id: "productDemand",
     label: "Product Demand",
-    icon: MessageSquarePlus,
+    icon: TrendingUp,
   },
   {
     id: "sales",
-    label: "Sales Orders",
-    icon: ClipboardList,
+    label: "Sales",
+    icon: ShoppingCart,
   },
-
-  ...(role === "CASHIER" || role === "MANAGER"
-    ? [
-        {
-          id: "returns",
-          label: "Sales Returns",
-          icon: RotateCcw,
-        },
-      ]
-    : []),
-
-  ...(role === "MANAGER"
-    ? [
-        {
-          id: "inventory",
-          label: "Inventory",
-          icon: Boxes,
-        },
-        {
-          id: "reports",
-          label: "Reports & Analytics",
-          icon: BarChart3,
-        },
-        {
-          id: "employees",
-          label: "Employees",
-          icon: Users,
-        },
-        {
-          id: "purchases",
-          label: "Purchases",
-          icon: ShoppingCart,
-          children: [
-            {
-              id: "suppliers",
-              label: "Suppliers",
-              icon: Building2,
-            },
-            {
-              id: "stockReceiving",
-              label: "Stock Receiving",
-              icon: Truck,
-            },
-            {
-              id: "supplierInvoices",
-              label: "Supplier Invoices",
-              icon: ReceiptText,
-            },
-          ],
-        },
-      ]
-    : []),
-
+  {
+    id: "returns",
+    label: "Returns",
+    icon: RotateCcw,
+  },
   {
     id: "account",
-    label: "Account settings",
+    label: "Account Settings",
     icon: Settings,
   },
 ];
+
+// --------------------------------------------------
+// MANAGER NAVIGATION
+// --------------------------------------------------
+
+const managerNavigation = [
+  {
+    id: "inventory",
+    label: "Inventory",
+    icon: Boxes,
+  },
+  {
+    id: "reports",
+    label: "Reports & Analytics",
+    icon: BarChart3,
+  },
+  {
+    id: "reportExportCenter",
+    label: "Report & Export Center",
+    icon: FileSpreadsheet,
+  },
+
+  // EXPENSE MANAGEMENT
+  {
+    id: "expenseMenu",
+    label: "Expense Management",
+    icon: Wallet,
+    children: [
+      {
+        id: "expenses",
+        label: "All Expenses",
+        icon: Receipt,
+      },
+      {
+        id: "expenseCategories",
+        label: "Expense Categories",
+        icon: Tags,
+      },
+    ],
+  },
+
+  {
+    id: "employees",
+    label: "Employees",
+    icon: Users,
+  },
+
+  // PURCHASES
+  {
+    id: "purchases",
+    label: "Purchases",
+    icon: Receipt,
+    children: [
+      {
+        id: "suppliers",
+        label: "Suppliers",
+        icon: Truck,
+      },
+      {
+        id: "stockReceiving",
+        label: "Stock Receiving",
+        icon: ClipboardList,
+      },
+      {
+        id: "supplierInvoices",
+        label: "Supplier Invoices",
+        icon: Receipt,
+      },
+    ],
+  },
+];
+
+// --------------------------------------------------
+// ROLE-BASED NAVIGATION
+// --------------------------------------------------
+
+export function getDashboardNavigation(role) {
+  if (role === "MANAGER") {
+    return [
+      ...commonNavigation.filter((item) =>
+        [
+          "overview",
+          "products",
+          "productReferences",
+          "productDemand",
+        ].includes(item.id)
+      ),
+
+      ...managerNavigation,
+
+      ...commonNavigation.filter((item) =>
+        ["sales", "returns", "account"].includes(item.id)
+      ),
+    ];
+  }
+
+  if (role === "CASHIER") {
+    return commonNavigation.filter((item) =>
+      ["overview", "sales", "returns", "account"].includes(item.id)
+    );
+  }
+
+  if (role === "SELLER") {
+    return commonNavigation.filter((item) =>
+      [
+        "overview",
+        "products",
+        "productReferences",
+        "productDemand",
+        "sales",
+        "account",
+      ].includes(item.id)
+    );
+  }
+
+  return commonNavigation.filter((item) =>
+    ["overview", "account"].includes(item.id)
+  );
+}

@@ -3,7 +3,10 @@ import { Router } from "express";
 
 import * as stockReceiptController from "./stock-receipt.controller.js";
 import * as openingBalanceController from "./opening-balance.controller.js";
-
+import * as stockReceiptImportController from "./import/stock-receipt-import.controller.js";
+import {
+  uploadStockReceiptDocument,
+} from "./import/upload.middleware.js";
 import {
   validateCreateStockReceipt,
   validateUpdateStockReceipt,
@@ -75,7 +78,16 @@ router.get(
 // --------------------------------------------------
 // GET STOCK RECEIPT BY ID
 // --------------------------------------------------
+// --------------------------------------------------
+// BULK STOCK RECEIPT IMPORT PREVIEW
+// --------------------------------------------------
 
+router.post(
+  "/import/preview",
+  authorize("MANAGER"),
+  uploadStockReceiptDocument,
+  stockReceiptImportController.previewImport
+);
 router.get(
   "/:receiptId",
   authorize("MANAGER"),

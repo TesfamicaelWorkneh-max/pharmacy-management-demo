@@ -27,7 +27,7 @@ router.use(authenticate);
 router.use(authorize("MANAGER"));
 
 // --------------------------------------------------
-// REPORT ENDPOINTS
+// ANALYTICS REPORTS
 // --------------------------------------------------
 
 // GET /api/reports/overview
@@ -78,10 +78,49 @@ router.get(
   validateComparisonQuery,
   reportsController.getComparison,
 );
+
+// --------------------------------------------------
+// INVENTORY REPORTS
+// --------------------------------------------------
+
+// GET /api/reports/expiry
+router.get(
+  "/expiry",
+  reportsController.getExpiryReport,
+);
+
+// GET /api/reports/low-stock
+router.get(
+  "/low-stock",
+  reportsController.getLowStockReport,
+);
+
+// GET /api/reports/inventory/valuation
+router.get(
+  "/inventory/valuation",
+  reportsController.getInventoryValuationReport,
+);
+
+// --------------------------------------------------
+// LOSS REPORT
+// --------------------------------------------------
+
+// GET /api/reports/losses
+router.get(
+  "/losses",
+  validateReportExportQuery,
+  reportsController.getLossReport,
+);
+
+// --------------------------------------------------
 // COMPLETE REPORT EXPORT
+// --------------------------------------------------
+
+// GET /api/reports/export
 router.get(
   "/export",
   validateReportExportQuery,
-  reportsController.getReportExport
+  reportsController.getReportExport,
 );
+
 export default router;

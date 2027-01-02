@@ -43,11 +43,16 @@ export const getProfitTrend = async (req, res, next) => {
 // PRODUCT PROFITABILITY
 // --------------------------------------------------
 
-export const getProductProfitability = async (req, res, next) => {
+export const getProductProfitability = async (
+  req,
+  res,
+  next,
+) => {
   try {
-    const data = await reportsService.getProductProfitability(
-      req.validatedQuery,
-    );
+    const data =
+      await reportsService.getProductProfitability(
+        req.validatedQuery,
+      );
 
     return res.status(200).json({
       status: "success",
@@ -62,11 +67,16 @@ export const getProductProfitability = async (req, res, next) => {
 // CATEGORY PROFITABILITY
 // --------------------------------------------------
 
-export const getCategoryProfitability = async (req, res, next) => {
+export const getCategoryProfitability = async (
+  req,
+  res,
+  next,
+) => {
   try {
-    const data = await reportsService.getCategoryProfitability(
-      req.validatedQuery,
-    );
+    const data =
+      await reportsService.getCategoryProfitability(
+        req.validatedQuery,
+      );
 
     return res.status(200).json({
       status: "success",
@@ -133,6 +143,82 @@ export const getComparison = async (req, res, next) => {
     next(error);
   }
 };
+
+// --------------------------------------------------
+// EXPIRY REPORT
+// --------------------------------------------------
+
+export const getExpiryReport = async (req, res, next) => {
+  try {
+    const data = await reportsService.getExpiryReport();
+
+    return res.status(200).json({
+      status: "success",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// LOW STOCK REPORT
+// --------------------------------------------------
+
+export const getLowStockReport = async (req, res, next) => {
+  try {
+    const data = await reportsService.getLowStockReport();
+
+    return res.status(200).json({
+      status: "success",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// INVENTORY VALUATION REPORT
+// --------------------------------------------------
+
+export const getInventoryValuationReport = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const data =
+      await reportsService.getInventoryValuationReport();
+
+    return res.status(200).json({
+      status: "success",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --------------------------------------------------
+// LOSS REPORT
+// --------------------------------------------------
+
+export const getLossReport = async (req, res, next) => {
+  try {
+    const data = await reportsService.getLossReport(
+      req.validatedQuery,
+    );
+
+    return res.status(200).json({
+      status: "success",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // --------------------------------------------------
 // COMPLETE REPORT EXPORT
 // --------------------------------------------------
@@ -140,7 +226,7 @@ export const getComparison = async (req, res, next) => {
 export const getReportExport = async (req, res, next) => {
   try {
     const data = await reportsService.getReportExport(
-      req.validatedQuery
+      req.validatedQuery,
     );
 
     return res.status(200).json({

@@ -1,12 +1,9 @@
 
 "use client";
 
-import { BarChart3, Download, Loader2 } from "lucide-react";
+import { BarChart3 } from "lucide-react";
 
-export default function ReportsHeader({
-  onDownload,
-  isDownloading = false,
-}) {
+export default function ReportsHeader() {
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-center gap-3">
@@ -24,25 +21,6 @@ export default function ReportsHeader({
           </p>
         </div>
       </div>
-
-      <button
-        type="button"
-        onClick={onDownload}
-        disabled={isDownloading}
-        className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {isDownloading ? (
-          <>
-            <Loader2 size={17} className="animate-spin" />
-            Generating PDF...
-          </>
-        ) : (
-          <>
-            <Download size={17} />
-            Download PDF
-          </>
-        )}
-      </button>
     </div>
   );
 }

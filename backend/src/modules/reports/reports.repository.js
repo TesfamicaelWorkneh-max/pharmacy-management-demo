@@ -341,3 +341,208 @@ export const findSaleItemsForCategoryReport = async (
     ],
   });
 };
+// --------------------------------------------------
+// POSTED EXPENSES FOR REPORT PERIOD
+// --------------------------------------------------
+
+export const findPostedExpensesForPeriod = async (
+  { startDate, endDate },
+  db = prisma
+) => {
+  return db.expense.findMany({
+    where: {
+      status: "POSTED",
+
+      expenseDate: {
+        gte: startDate,
+        lte: endDate,
+      },
+    },
+
+    select: {
+      id: true,
+      expenseNumber: true,
+      title: true,
+      amount: true,
+      expenseDate: true,
+      paymentMethod: true,
+      categoryId: true,
+
+      category: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+
+    orderBy: [
+      {
+        expenseDate: "desc",
+      },
+      {
+        createdAt: "desc",
+      },
+    ],
+  });
+};
+
+ // --------------------------------------------------
+ // CURRENT INVENTORY FOR REPORT EXPORT
+ // --------------------------------------------------
+
+export const findInventoryProductsForExport = async (db = prisma) => {
+  return db.product.findMany({
+    orderBy: [
+      { name: "asc" },
+      { id: "asc" },
+    ],
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+      isActive: true,
+      reorderLevel: true,
+
+      category: {
+        select: {
+          id: true,
+          name: true,
+          productProfile: true,
+        },
+      },
+
+      units: {
+        select: {
+          isActive: true,
+          isSellable: true,
+        },
+      },
+
+      batches: {
+        orderBy: [
+          { expiryDate: "asc" },
+          { receivedAt: "asc" },
+          { id: "asc" },
+        ],
+        select: {
+          id: true,
+          productId: true,
+          batchNumber: true,
+          status: true,
+          expiryDate: true,
+          remainingQuantity: true,
+          purchasePrice: true,
+          receivedAt: true,
+        },
+      },
+    },
+  });
+};
+
+// --------------------------------------------------
+// POSTED STOCK WRITE-OFFS FOR REPORT PERIOD
+// --------------------------------------------------
+
+export const findPostedWriteOffsForPeriod = async (
+  { startDate, endDate },
+  db = prisma,
+) => {
+  return db.stockWriteOff.findMany({
+    where: {
+      status: "POSTED",
+      postedAt: {
+        gte: startDate,
+        lt: endDate,
+      },
+    },
+    orderBy: [
+      { postedAt: "asc" },
+      { id: "asc" },
+    ],
+    select: {
+      id: true,
+      writeOffNumber: true,
+      reason: true,
+      notes: true,
+      postedAt: true,
+      items: {
+        select: {
+          id: true,
+          productId: true,
+          productBatchId: true,
+          writeOffQuantity: true,
+          notes: true,
+          product: {
+            select: {
+              name: true,
+              sku: true,
+            },
+          },
+          productBatch: {
+            select: {
+              batchNumber: true,
+              purchasePrice: true,
+            },
+          },
+        },
+      },
+    },
+  });
+};
+
+// --------------------------------------------------
+// APPROVED RETURN DISPOSITIONS FOR LOSS REPORT
+// --------------------------------------------------
+
+export const findReturnLossItemsForPeriod = async (
+  { startDate, endDate },
+  db = prisma,
+) => {
+  return db.saleReturnItem.findMany({
+    where: {
+      saleReturn: {
+        status: "APPROVED",
+        reviewedAt: {
+          gte: startDate,
+          lt: endDate,
+        },
+      },
+      disposition: {
+        in: ["QUARANTINE", "WRITE_OFF"],
+      },
+    },
+    orderBy: [
+      { saleReturn: { reviewedAt: "asc" } },
+      { id: "asc" },
+    ],
+    select: {
+      id: true,
+      productId: true,
+      approvedBaseQuantity: true,
+      costAmount: true,
+      disposition: true,
+
+      saleItem: {
+        select: {
+          productNameSnapshot: true,
+          skuSnapshot: true,
+          categoryNameSnapshot: true,
+        },
+      },
+
+      saleReturn: {
+        select: {
+          id: true,
+          returnNumber: true,
+          reviewedAt: true,
+          sale: {
+            select: {
+              saleNumber: true,
+            },
+          },
+        },
+      },
+    },
+  });
+};

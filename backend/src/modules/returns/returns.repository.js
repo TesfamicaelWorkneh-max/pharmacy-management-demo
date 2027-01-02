@@ -4,11 +4,16 @@ import { prisma } from "../../config/database.js";
 // TRANSACTIONS AND LOCKS
 // --------------------------------------------------
 
-export const runTransaction = async (callback) => {
-  return prisma.$transaction(
-    async (tx) => callback(tx),
-    { isolationLevel: "Serializable" }
-  );
+// --------------------------------------------------
+// TRANSACTION
+// --------------------------------------------------
+
+export const runTransaction = (callback) => {
+  return prisma.$transaction(callback, {
+    isolationLevel: "Serializable",
+    maxWait: 10000,
+    timeout: 15000,
+  });
 };
 
 export const lockSale = async (saleId, db) => {

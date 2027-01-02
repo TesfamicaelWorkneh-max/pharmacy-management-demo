@@ -30,9 +30,13 @@ export default function PostStockReceiptDialog({
     isAlreadyPosted && hasSupplierInvoice;
 
   const handleConfirm = async () => {
-    await onConfirm?.(receipt.id);
-  };
+  const invoiceId =
+    supplierInvoice?.id ||
+    receipt.supplierInvoiceId ||
+    null;
 
+  await onConfirm?.(receipt.id, invoiceId);
+};
   const title = isRetryingAttachment
     ? "Attach receipt to invoice"
     : isAlreadyPosted

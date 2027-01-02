@@ -1,4 +1,3 @@
-
 import { apiRequest } from "@/services/api";
 
 // --------------------------------------------------
@@ -37,7 +36,7 @@ const get = (endpoint, params, token, signal) => {
 };
 
 // --------------------------------------------------
-// REPORT ENDPOINTS
+// ANALYTICS REPORTS
 // --------------------------------------------------
 
 export const getReportsOverview = (params, token, signal) =>
@@ -67,3 +66,23 @@ export const getPeriodComparison = (params, token, signal) =>
 
 export const getReportExport = (params, token, signal) =>
   get("/api/reports/export", params, token, signal);
+
+// --------------------------------------------------
+// INVENTORY REPORTS
+// --------------------------------------------------
+
+export const getExpiryReport = (params, token, signal) =>
+  get("/api/reports/expiry", params, token, signal);
+
+export const getLowStockReport = (params, token, signal) =>
+  get("/api/reports/low-stock", params, token, signal);
+
+export const getInventoryValuationReport = (params, token, signal) =>
+  get("/api/reports/inventory/valuation", params, token, signal);
+
+// --------------------------------------------------
+// LOSS REPORT
+// --------------------------------------------------
+
+export const getLossReport = (params, token, signal) =>
+  get("/api/reports/losses", params, token, signal);

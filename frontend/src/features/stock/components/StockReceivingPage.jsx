@@ -12,6 +12,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  FileUp,
+  PencilLine,
 } from "lucide-react";
 
 import SearchInput from "@/components/ui/SearchInput";
@@ -22,6 +24,7 @@ import StockReceiptDetails from "./StockReceiptDetails";
 import PostStockReceiptDialog from "./PostStockReceiptDialog";
 import BatchPriceManagementDialog from "./BatchPriceManagementDialog";
 import BatchPriceSelectorDialog from "./BatchPriceSelectorDialog";
+import StockReceiptBulkImport from "./StockReceiptBulkImport";
 
 import {
   filterStockReceipts,
@@ -415,8 +418,11 @@ export default function StockReceivingPage({
   onAttachReceipt,
   onFetchReceipt,
   onPricesUpdated,
+  onPreviewImport,
   onRetry,
 }) {
+  const [receivingMode, setReceivingMode] = useState("MANUAL");
+
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("ALL");
   const [page, setPage] = useState(1);
@@ -437,14 +443,9 @@ export default function StockReceivingPage({
   const [priceDialogOpen, setPriceDialogOpen] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState(null);
 
-  // Batch selector state
   const [batchSelectorOpen, setBatchSelectorOpen] = useState(false);
   const [receiptForBatchSelection, setReceiptForBatchSelection] =
     useState(null);
-
-  // ------------------------------------------------
-  // AVAILABLE INVOICES
-  // ------------------------------------------------
 
   const availableInvoices = openInvoices ?? invoices;
 
@@ -457,10 +458,10 @@ export default function StockReceivingPage({
       const dateA = Date.parse(a.createdAt || a.receivedAt || "");
       const dateB = Date.parse(b.createdAt || b.receivedAt || "");
 
-      const validDateA = Number.isFinite(dateA) ? dateA : 0;
-      const validDateB = Number.isFinite(dateB) ? dateB : 0;
-
-      return validDateB - validDateA;
+      return (
+        (Number.isFinite(dateB) ? dateB : 0) -
+        (Number.isFinite(dateA) ? dateA : 0)
+      );
     });
 
     return filterStockReceipts(sortedReceipts, search, status);
@@ -515,9 +516,7 @@ export default function StockReceivingPage({
       if (onFetchReceipt && receipt.id) {
         const fetchedReceipt = await onFetchReceipt(receipt.id);
 
-        if (fetchedReceipt) {
-          fullReceipt = fetchedReceipt;
-        }
+        if (fetchedReceipt) fullReceipt = fetchedReceipt;
       }
 
       if (!Array.isArray(fullReceipt?.items)) {
@@ -530,11 +529,7 @@ export default function StockReceivingPage({
       setFormMode("request");
       setFormOpen(true);
     } catch (error) {
-      console.error(
-        "Failed to load purchase request for editing:",
-        error
-      );
-
+      console.error("Failed to load purchase request:", error);
       setSelectedReceipt(receipt);
       setDetailsOpen(true);
     } finally {
@@ -554,20 +549,14 @@ export default function StockReceivingPage({
       if (onFetchReceipt && receipt.id) {
         const fetchedReceipt = await onFetchReceipt(receipt.id);
 
-        if (fetchedReceipt) {
-          fullReceipt = fetchedReceipt;
-        }
+        if (fetchedReceipt) fullReceipt = fetchedReceipt;
       }
 
       setEditingReceipt(fullReceipt);
       setFormMode("receiving");
       setFormOpen(true);
     } catch (error) {
-      console.error(
-        "Failed to load purchase request for receiving:",
-        error
-      );
-
+      console.error("Failed to load purchase request for receiving:", error);
       setSelectedReceipt(receipt);
       setDetailsOpen(true);
     } finally {
@@ -588,9 +577,7 @@ export default function StockReceivingPage({
       if (onFetchReceipt && receipt.id) {
         const fullReceipt = await onFetchReceipt(receipt.id);
 
-        if (fullReceipt) {
-          setSelectedReceipt(fullReceipt);
-        }
+        if (fullReceipt) setSelectedReceipt(fullReceipt);
       }
     } catch {
       // Keep the list receipt visible if detail loading fails.
@@ -600,7 +587,7 @@ export default function StockReceivingPage({
   };
 
   // ------------------------------------------------
-  // DELETE DRAFT PURCHASE REQUEST
+  // DELETE DRAFT
   // ------------------------------------------------
 
   const handleDelete = async (receipt) => {
@@ -628,11 +615,7 @@ export default function StockReceivingPage({
 
       return true;
     } catch (error) {
-      console.error(
-        "Failed to delete draft purchase request:",
-        error
-      );
-
+      console.error("Failed to delete draft purchase request:", error);
       throw error;
     }
   };
@@ -648,18 +631,53 @@ export default function StockReceivingPage({
       if (onFetchReceipt && receipt?.id) {
         const fetchedReceipt = await onFetchReceipt(receipt.id);
 
-        if (fetchedReceipt) {
-          fullReceipt = fetchedReceipt;
-        }
+        if (fetchedReceipt) fullReceipt = fetchedReceipt;
       }
 
       downloadPurchaseRequest(fullReceipt);
     } catch (error) {
-      console.error(
-        "Failed to download purchase request:",
-        error
-      );
+      console.error("Failed to download purchase request:", error);
     }
+  };
+
+  // ------------------------------------------------
+  // INVOICE LINK HELPERS
+  // ------------------------------------------------
+
+  const clearPendingInvoiceLink = (receiptId) => {
+    setPendingInvoiceLinks((current) => {
+      const updated = { ...current };
+      delete updated[receiptId];
+      return updated;
+    });
+  };
+
+  const getInvoiceIdForReceipt = (receipt, receiptId = null) => {
+    const id = receiptId || receipt?.id;
+
+    if (!id) return null;
+
+    // First check the pending invoice link created during receiving.
+    if (
+      Object.prototype.hasOwnProperty.call(
+        pendingInvoiceLinks,
+        id
+      )
+    ) {
+      return pendingInvoiceLinks[id] || null;
+    }
+
+    // Then check the receipt currently held by the dialog.
+    if (receipt?.supplierInvoiceId) {
+      return receipt.supplierInvoiceId;
+    }
+
+    // Finally check the latest receipt from the list.
+    const latestReceipt = receipts.find(
+      (item) => String(item.id) === String(id)
+    );
+
+    return latestReceipt?.supplierInvoiceId || null;
   };
 
   // ------------------------------------------------
@@ -667,8 +685,21 @@ export default function StockReceivingPage({
   // ------------------------------------------------
 
   const openPost = (receipt) => {
+    if (!receipt?.id) return;
+
+    const invoiceId = getInvoiceIdForReceipt(
+      receipt,
+      receipt.id
+    );
+
+    const receiptWithInvoice = {
+      ...receipt,
+      supplierInvoiceId:
+        invoiceId || receipt.supplierInvoiceId || null,
+    };
+
     setDetailsOpen(false);
-    setReceiptToPost(receipt);
+    setReceiptToPost(receiptWithInvoice);
     setPostOpen(true);
   };
 
@@ -695,31 +726,19 @@ export default function StockReceivingPage({
 
         setEditingReceipt((current) =>
           current?.id === receiptId
-            ? {
-                ...current,
-                ...payload,
-                supplierInvoiceId,
-              }
+            ? { ...current, ...payload, supplierInvoiceId }
             : current
         );
 
         setReceiptToPost((current) =>
           current?.id === receiptId
-            ? {
-                ...current,
-                ...payload,
-                supplierInvoiceId,
-              }
+            ? { ...current, ...payload, supplierInvoiceId }
             : current
         );
 
         setSelectedReceipt((current) =>
           current?.id === receiptId
-            ? {
-                ...current,
-                ...payload,
-                supplierInvoiceId,
-              }
+            ? { ...current, ...payload, supplierInvoiceId }
             : current
         );
       }
@@ -743,30 +762,117 @@ export default function StockReceivingPage({
   };
 
   // ------------------------------------------------
-  // INVOICE ATTACHMENT
+  // BULK SAVE REQUEST + RECEIVING DETAILS
   // ------------------------------------------------
 
-  const clearPendingInvoiceLink = (receiptId) => {
-    setPendingInvoiceLinks((current) => {
-      const updated = { ...current };
-      delete updated[receiptId];
-      return updated;
-    });
-  };
-
-  const getInvoiceIdForReceipt = (receipt) => {
-    if (!receipt?.id) return null;
-
-    if (
-      Object.prototype.hasOwnProperty.call(
-        pendingInvoiceLinks,
-        receipt.id
-      )
-    ) {
-      return pendingInvoiceLinks[receipt.id];
+  const handleBulkSave = async (
+    createPayload,
+    updatePayload,
+    metadata = {}
+  ) => {
+    if (!onCreate || !onUpdate) {
+      throw new Error(
+        "Bulk stock receiving is not fully configured."
+      );
     }
 
-    return receipt.supplierInvoiceId || null;
+    const supplierInvoiceId =
+      metadata?.supplierInvoiceId || null;
+
+    if (!supplierInvoiceId) {
+      throw new Error(
+        "Please select a supplier invoice before saving the bulk receipt."
+      );
+    }
+
+    const requestSupplierId = createPayload?.supplierId;
+    const receivingSupplierId = updatePayload?.supplierId;
+
+    if (
+      requestSupplierId &&
+      receivingSupplierId &&
+      requestSupplierId !== receivingSupplierId
+    ) {
+      throw new Error(
+        "The supplier on the purchase request does not match the receiving supplier."
+      );
+    }
+
+    const supplierId = requestSupplierId || receivingSupplierId;
+
+    const knownInvoices = [
+      ...new Map(
+        [...(invoices || []), ...(availableInvoices || [])]
+          .filter((invoice) => invoice?.id)
+          .map((invoice) => [invoice.id, invoice])
+      ).values(),
+    ];
+
+    const selectedInvoice = knownInvoices.find(
+      (invoice) =>
+        String(invoice.id) === String(supplierInvoiceId)
+    );
+
+    if (
+      selectedInvoice &&
+      supplierId &&
+      String(selectedInvoice.supplierId) !== String(supplierId)
+    ) {
+      throw new Error(
+        "The selected invoice belongs to a different supplier."
+      );
+    }
+
+    if (
+      selectedInvoice?.status &&
+      selectedInvoice.status !== "OPEN"
+    ) {
+      throw new Error(
+        "The selected supplier invoice is no longer open. Please select an open invoice."
+      );
+    }
+
+    // Reuse the existing draft when retrying a failed update.
+    let receiptId = metadata?.receiptId || null;
+
+    if (!receiptId) {
+      const createdReceipt = await onCreate(createPayload);
+
+      receiptId = extractReceiptId(createdReceipt);
+
+      if (!receiptId) {
+        throw new Error(
+          "The purchase request was created, but its receipt ID could not be identified."
+        );
+      }
+    }
+
+    // Store the invoice association before updating receiving details.
+    setPendingInvoiceLinks((current) => ({
+      ...current,
+      [receiptId]: supplierInvoiceId,
+    }));
+
+    try {
+      await onUpdate(receiptId, updatePayload);
+
+      return {
+        receiptId,
+        supplierInvoiceId,
+      };
+    } catch (error) {
+      console.error(
+        "Bulk receiving details update failed:",
+        error
+      );
+
+      // The importer uses this ID when the user retries.
+      if (error && typeof error === "object") {
+        error.receiptId = receiptId;
+      }
+
+      throw error;
+    }
   };
 
   // ------------------------------------------------
@@ -776,13 +882,24 @@ export default function StockReceivingPage({
   const handlePost = async (receiptId) => {
     if (!receiptId) return;
 
-    const invoiceId = getInvoiceIdForReceipt(receiptToPost);
-    const alreadyPosted = receiptToPost?.status === "POSTED";
+    // Resolve the invoice using the ID passed by the dialog,
+    // not only the potentially stale receipt object.
+    const invoiceId = getInvoiceIdForReceipt(
+      receiptToPost,
+      receiptId
+    );
+
+    const latestReceipt =
+      receipts.find(
+        (item) => String(item.id) === String(receiptId)
+      ) || receiptToPost;
+
+    const alreadyPosted = latestReceipt?.status === "POSTED";
 
     try {
       if (!invoiceId) {
         throw new Error(
-          "Select a supplier invoice before posting this receipt."
+          "The supplier invoice linked to this receipt could not be found. Please reopen the receipt and select its invoice."
         );
       }
 
@@ -794,10 +911,12 @@ export default function StockReceivingPage({
         }
 
         await onAttachReceipt(invoiceId, receiptId);
+
         clearPendingInvoiceLink(receiptId);
 
         setPostOpen(false);
         setReceiptToPost(null);
+
         return;
       }
 
@@ -836,15 +955,29 @@ export default function StockReceivingPage({
   const selectedSupplierInvoice = useMemo(() => {
     if (!receiptToPost?.id) return null;
 
-    const invoiceId = getInvoiceIdForReceipt(receiptToPost);
+    const invoiceId = getInvoiceIdForReceipt(
+      receiptToPost,
+      receiptToPost.id
+    );
 
     if (!invoiceId) return null;
 
     return (
-      invoices.find((invoice) => invoice.id === invoiceId) ||
+      invoices.find(
+        (invoice) => String(invoice.id) === String(invoiceId)
+      ) ||
+      availableInvoices.find(
+        (invoice) => String(invoice.id) === String(invoiceId)
+      ) ||
       null
     );
-  }, [receiptToPost, pendingInvoiceLinks, invoices]);
+  }, [
+    receiptToPost,
+    pendingInvoiceLinks,
+    invoices,
+    availableInvoices,
+    receipts,
+  ]);
 
   // ------------------------------------------------
   // BATCH PRICE MANAGEMENT
@@ -880,9 +1013,7 @@ export default function StockReceivingPage({
       if (onFetchReceipt) {
         const fetchedReceipt = await onFetchReceipt(receipt.id);
 
-        if (fetchedReceipt) {
-          fullReceipt = fetchedReceipt;
-        }
+        if (fetchedReceipt) fullReceipt = fetchedReceipt;
       }
 
       const eligibleItems = (fullReceipt.items || []).filter(
@@ -913,10 +1044,7 @@ export default function StockReceivingPage({
       setReceiptForBatchSelection(fullReceipt);
       setBatchSelectorOpen(true);
     } catch (error) {
-      console.error(
-        "Failed to load receipt batches:",
-        error
-      );
+      console.error("Failed to load receipt batches:", error);
     }
   };
 
@@ -927,17 +1055,13 @@ export default function StockReceivingPage({
   const handlePriceDialogChange = (nextOpen) => {
     setPriceDialogOpen(nextOpen);
 
-    if (!nextOpen) {
-      setSelectedBatch(null);
-    }
+    if (!nextOpen) setSelectedBatch(null);
   };
 
   const handleBatchSelectorChange = (nextOpen) => {
     setBatchSelectorOpen(nextOpen);
 
-    if (!nextOpen) {
-      setReceiptForBatchSelection(null);
-    }
+    if (!nextOpen) setReceiptForBatchSelection(null);
   };
 
   // ------------------------------------------------
@@ -967,197 +1091,321 @@ export default function StockReceivingPage({
             </div>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-green-800"
-        >
-          <Plus size={17} />
-          New purchase request
-        </button>
       </div>
 
-      {/* SUMMARY CARDS */}
+      {/* RECEIVING MODE SELECTOR */}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          label="Total receipts"
-          value={summary.total}
-          icon={<FileText size={19} />}
-          color="green"
-        />
+      <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-5">
+        <div className="mb-4">
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
+            Choose receiving method
+          </h2>
 
-        <SummaryCard
-          label="Draft requests"
-          value={summary.drafts}
-          icon={<ClipboardList size={19} />}
-          color="amber"
-        />
-
-        <SummaryCard
-          label="Posted receipts"
-          value={summary.posted}
-          icon={<CheckCircle2 size={19} />}
-          color="blue"
-        />
-
-        <SummaryCard
-          label="Recorded invoice value"
-          value={formatCurrency(summary.value)}
-          icon={<Wallet size={19} />}
-          color="purple"
-        />
-      </div>
-
-      {/* RECEIPT LIST */}
-
-      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-        <div className="border-b border-gray-200 p-4 dark:border-gray-800 sm:p-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-gray-900 dark:text-white">
-                Purchase requests and receipt history
-              </h2>
-
-              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                Manage supplier requests, inspect deliveries, and
-                track posted stock receipts.
-              </p>
-            </div>
-
-            <div className="w-full lg:max-w-sm">
-              <SearchInput
-                value={search}
-                onChange={handleSearch}
-                placeholder="Search receipt or supplier..."
-              />
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            {[
-              { value: "ALL", label: "All receipts" },
-              { value: "DRAFT", label: "Draft requests" },
-              { value: "POSTED", label: "Posted" },
-            ].map((filter) => {
-              const active = status === filter.value;
-
-              return (
-                <button
-                  key={filter.value}
-                  type="button"
-                  onClick={() => handleStatus(filter.value)}
-                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                    active
-                      ? "bg-green-700 text-white"
-                      : "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
-                  }`}
-                >
-                  {filter.label}
-
-                  {filter.value === "ALL" && (
-                    <span className="ml-1.5 opacity-75">
-                      {summary.total}
-                    </span>
-                  )}
-
-                  {filter.value === "DRAFT" && (
-                    <span className="ml-1.5 opacity-75">
-                      {summary.drafts}
-                    </span>
-                  )}
-
-                  {filter.value === "POSTED" && (
-                    <span className="ml-1.5 opacity-75">
-                      {summary.posted}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Receive stock manually or import supplier documents
+            and review the extracted information.
+          </p>
         </div>
 
-        {error ? (
-          <div className="px-5 py-14 text-center">
-            <p className="text-sm font-semibold text-gray-900 dark:text-white">
-              Unable to load stock receipts
-            </p>
-
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {error.message || "Please try again."}
-            </p>
-
-            {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="mt-4 rounded-xl bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800"
-              >
-                Try again
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="p-3 sm:p-4">
-              <StockReceiptTable
-                receipts={paginatedReceipts}
-                isLoading={isLoading}
-                canManagePrices={canManagePrices}
-                onView={handleView}
-                onPost={openPost}
-                onManagePrices={handleManageReceiptPrices}
-              />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setReceivingMode("MANUAL")}
+            aria-pressed={receivingMode === "MANUAL"}
+            className={`flex items-start gap-3 rounded-xl border p-4 text-left transition ${
+              receivingMode === "MANUAL"
+                ? "border-green-600 bg-green-50 ring-1 ring-green-600 dark:border-green-500 dark:bg-green-950/30"
+                : "border-gray-200 bg-white hover:border-green-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:hover:bg-gray-800"
+            }`}
+          >
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                receivingMode === "MANUAL"
+                  ? "bg-green-700 text-white"
+                  : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+              }`}
+            >
+              <PencilLine size={19} />
             </div>
 
-            {!isLoading && filteredReceipts.length > 0 && (
-              <div className="flex flex-col gap-3 border-t border-gray-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-gray-800">
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Showing{" "}
-                  {(currentPage - 1) * PAGE_SIZE + 1}–
-                  {Math.min(
-                    currentPage * PAGE_SIZE,
-                    filteredReceipts.length
-                  )}{" "}
-                  of {filteredReceipts.length} receipts
-                </p>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                  Manual receiving
+                </span>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={currentPage <= 1}
-                    onClick={() =>
-                      setPage((current) => current - 1)
-                    }
-                    className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-                    aria-label="Previous page"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
+                {receivingMode === "MANUAL" && (
+                  <CheckCircle2
+                    size={16}
+                    className="text-green-700 dark:text-green-400"
+                  />
+                )}
+              </div>
 
-                  <span className="min-w-16 text-center text-xs font-medium text-gray-600 dark:text-gray-300">
-                    {currentPage} / {totalPages}
-                  </span>
+              <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                Create purchase requests and enter supplier
+                delivery details using the existing form.
+              </p>
+            </div>
+          </button>
 
-                  <button
-                    type="button"
-                    disabled={currentPage >= totalPages}
-                    onClick={() =>
-                      setPage((current) => current + 1)
-                    }
-                    className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-                    aria-label="Next page"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
+          <button
+            type="button"
+            onClick={() => setReceivingMode("BULK")}
+            aria-pressed={receivingMode === "BULK"}
+            className={`flex items-start gap-3 rounded-xl border p-4 text-left transition ${
+              receivingMode === "BULK"
+                ? "border-green-600 bg-green-50 ring-1 ring-green-600 dark:border-green-500 dark:bg-green-950/30"
+                : "border-gray-200 bg-white hover:border-green-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:hover:bg-gray-800"
+            }`}
+          >
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                receivingMode === "BULK"
+                  ? "bg-green-700 text-white"
+                  : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+              }`}
+            >
+              <FileUp size={19} />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                  Bulk import
+                </span>
+
+                {receivingMode === "BULK" && (
+                  <CheckCircle2
+                    size={16}
+                    className="text-green-700 dark:text-green-400"
+                  />
+                )}
+              </div>
+
+              <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                Upload Excel or supplier PDF documents,
+                extract product information, and review before receiving.
+              </p>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {/* BULK IMPORT */}
+
+      {receivingMode === "BULK" && (
+        <StockReceiptBulkImport
+          products={products}
+          suppliers={suppliers}
+          invoices={invoices}
+          openInvoices={availableInvoices}
+          onPreviewImport={onPreviewImport}
+          onSave={handleBulkSave}
+          onCreateInvoice={onCreateInvoice}
+          onFindInvoiceByReference={onFindInvoiceByReference}
+          onCancel={() => setReceivingMode("MANUAL")}
+          isSaving={isSaving || isCreatingInvoice}
+        />
+      )}
+
+      {/* MANUAL RECEIVING CONTENT */}
+
+      {receivingMode === "MANUAL" && (
+        <>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-green-800"
+            >
+              <Plus size={17} />
+              New purchase request
+            </button>
+          </div>
+
+          {/* SUMMARY CARDS */}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <SummaryCard
+              label="Total receipts"
+              value={summary.total}
+              icon={<FileText size={19} />}
+              color="green"
+            />
+
+            <SummaryCard
+              label="Draft requests"
+              value={summary.drafts}
+              icon={<ClipboardList size={19} />}
+              color="amber"
+            />
+
+            <SummaryCard
+              label="Posted receipts"
+              value={summary.posted}
+              icon={<CheckCircle2 size={19} />}
+              color="blue"
+            />
+
+            <SummaryCard
+              label="Recorded invoice value"
+              value={formatCurrency(summary.value)}
+              icon={<Wallet size={19} />}
+              color="purple"
+            />
+          </div>
+
+          {/* RECEIPT LIST */}
+
+          <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+            <div className="border-b border-gray-200 p-4 dark:border-gray-800 sm:p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-gray-900 dark:text-white">
+                    Purchase requests and receipt history
+                  </h2>
+
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Manage supplier requests, inspect deliveries,
+                    and track posted stock receipts.
+                  </p>
+                </div>
+
+                <div className="w-full lg:max-w-sm">
+                  <SearchInput
+                    value={search}
+                    onChange={handleSearch}
+                    placeholder="Search receipt or supplier..."
+                  />
                 </div>
               </div>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                {[
+                  { value: "ALL", label: "All receipts" },
+                  { value: "DRAFT", label: "Draft requests" },
+                  { value: "POSTED", label: "Posted" },
+                ].map((filter) => {
+                  const active = status === filter.value;
+
+                  return (
+                    <button
+                      key={filter.value}
+                      type="button"
+                      onClick={() => handleStatus(filter.value)}
+                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                        active
+                          ? "bg-green-700 text-white"
+                          : "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                      }`}
+                    >
+                      {filter.label}
+
+                      {filter.value === "ALL" && (
+                        <span className="ml-1.5 opacity-75">
+                          {summary.total}
+                        </span>
+                      )}
+
+                      {filter.value === "DRAFT" && (
+                        <span className="ml-1.5 opacity-75">
+                          {summary.drafts}
+                        </span>
+                      )}
+
+                      {filter.value === "POSTED" && (
+                        <span className="ml-1.5 opacity-75">
+                          {summary.posted}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {error ? (
+              <div className="px-5 py-14 text-center">
+                <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                  Unable to load stock receipts
+                </p>
+
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {error.message || "Please try again."}
+                </p>
+
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="mt-4 rounded-xl bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800"
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="p-3 sm:p-4">
+                  <StockReceiptTable
+                    receipts={paginatedReceipts}
+                    isLoading={isLoading}
+                    canManagePrices={canManagePrices}
+                    onView={handleView}
+                    onPost={openPost}
+                    onManagePrices={handleManageReceiptPrices}
+                  />
+                </div>
+
+                {!isLoading && filteredReceipts.length > 0 && (
+                  <div className="flex flex-col gap-3 border-t border-gray-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-gray-800">
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Showing{" "}
+                      {(currentPage - 1) * PAGE_SIZE + 1}–
+                      {Math.min(
+                        currentPage * PAGE_SIZE,
+                        filteredReceipts.length
+                      )}{" "}
+                      of {filteredReceipts.length} receipts
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={currentPage <= 1}
+                        onClick={() =>
+                          setPage((current) => current - 1)
+                        }
+                        className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                        aria-label="Previous page"
+                      >
+                        <ChevronLeft size={16} />
+                      </button>
+
+                      <span className="min-w-16 text-center text-xs font-medium text-gray-600 dark:text-gray-300">
+                        {currentPage} / {totalPages}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={currentPage >= totalPages}
+                        onClick={() =>
+                          setPage((current) => current + 1)
+                        }
+                        className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                        aria-label="Next page"
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
-      </section>
+          </section>
+        </>
+      )}
 
       {/* CREATE / EDIT / RECEIVE FORM */}
 
@@ -1219,11 +1467,7 @@ export default function StockReceivingPage({
         onOpenChange={handleBatchSelectorChange}
         receipt={receiptForBatchSelection}
         onSelectBatch={({ receipt, item, batch }) => {
-          handleManagePrices({
-            receipt,
-            item,
-            batch,
-          });
+          handleManagePrices({ receipt, item, batch });
         }}
       />
 

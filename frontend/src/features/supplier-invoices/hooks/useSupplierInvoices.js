@@ -111,20 +111,31 @@ export function useSupplierInvoiceMutations() {
 
   // CREATE
 
-  const createMutation = useMutation({
-    mutationFn: createSupplierInvoice,
+  
+const createMutation = useMutation({
+  mutationFn: createSupplierInvoice,
 
-    onSuccess: async () => {
-      await refreshInvoices();
-      toast.success("Supplier invoice created successfully.");
-    },
+  onSuccess: async (invoice) => {
+    await refreshInvoices();
 
-    onError: (error) => {
-      toast.error(
-        error?.message || "Failed to create supplier invoice."
+    if (invoice?.reusedExisting) {
+      toast.success(
+        "Existing supplier invoice found. Reusing it for additional stock receipts."
       );
-    },
-  });
+    } else {
+      toast.success(
+        "Supplier invoice created successfully."
+      );
+    }
+  },
+
+  onError: (error) => {
+    toast.error(
+      error?.message || "Failed to create supplier invoice."
+    );
+  },
+});
+
 
   // UPDATE
 

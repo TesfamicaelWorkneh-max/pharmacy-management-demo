@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useMemo } from "react";
@@ -12,7 +13,10 @@ import {
   stockReceiptKeys,
 } from "../hooks/useStockReceipts";
 
-import { getStockReceiptById } from "../api/stock-receipt.api";
+import {
+  getStockReceiptById,
+  previewStockReceiptImport,
+} from "../api/stock-receipt.api";
 
 import {
   useSuppliers,
@@ -87,7 +91,6 @@ export default function StockReceivingContainer({
     includeInactive: true,
   });
 
-  // Fetch ALL products using GET /api/products/all.
   const productsQuery = useAllProducts();
 
   const invoicesQuery = useSupplierInvoices({
@@ -135,7 +138,6 @@ export default function StockReceivingContainer({
     "suppliers"
   );
 
-  // getAllProducts returns the complete products array.
   const products = useMemo(() => {
     const data = productsQuery.data;
 
@@ -192,6 +194,18 @@ export default function StockReceivingContainer({
     });
 
     return result;
+  };
+
+  // --------------------------------------------------
+  // BULK IMPORT PREVIEW
+  // --------------------------------------------------
+
+  const handlePreviewImport = async (file, signal) => {
+    if (!file) {
+      throw new Error("Please select an Excel or PDF document.");
+    }
+
+    return previewStockReceiptImport(file, signal);
   };
 
   // --------------------------------------------------
@@ -346,7 +360,6 @@ export default function StockReceivingContainer({
         invoiceAttached: true,
       };
     } catch (error) {
-      // Posting already succeeded. Never post again.
       toast.error(
         `Stock was received, but invoice attachment failed: ${
           error?.message || "Please retry the attachment."
@@ -450,6 +463,7 @@ export default function StockReceivingContainer({
       onAttachReceipt={handleAttachReceipt}
       onFetchReceipt={handleFetchReceipt}
       onPricesUpdated={handlePricesUpdated}
+      onPreviewImport={handlePreviewImport}
       onRetry={retry}
     />
   );

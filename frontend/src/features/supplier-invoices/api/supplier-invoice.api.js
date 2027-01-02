@@ -118,6 +118,11 @@ export async function getSupplierInvoiceById(invoiceId, signal) {
 // FIND INVOICE BY SUPPLIER + SUPPLIER REFERENCE
 // ==================================================
 
+
+// ==================================================
+// FIND INVOICE BY SUPPLIER + SUPPLIER REFERENCE
+// ==================================================
+
 export async function findSupplierInvoiceByReference({
   supplierId,
   supplierInvoiceNumber,
@@ -127,17 +132,18 @@ export async function findSupplierInvoiceByReference({
     return null;
   }
 
+  const normalizedReference =
+    supplierInvoiceNumber.trim().toLowerCase();
+
   const result = await getSupplierInvoices(
     {
       supplierId,
       search: supplierInvoiceNumber.trim(),
+      page: 1,
       limit: 100,
     },
     signal
   );
-
-  const normalizedReference =
-    supplierInvoiceNumber.trim().toLowerCase();
 
   return (
     result.invoices.find(
@@ -145,23 +151,98 @@ export async function findSupplierInvoiceByReference({
         invoice.supplierId === supplierId &&
         invoice.supplierInvoiceNumber
           ?.trim()
-          .toLowerCase() === normalizedReference &&
-        invoice.status !== "VOIDED"
+          .toLowerCase() === normalizedReference
     ) ?? null
   );
 }
 
 // ==================================================
-// CREATE / UPDATE
+// CREATE OR REUSE SUPPLIER INVOICE
 // ==================================================
 
 export async function createSupplierInvoice(data) {
-  const response = await apiRequest(BASE_URL, {
-    method: "POST",
-    body: data,
+  const supplierId = data?.supplierId;
+  const supplierInvoiceNumber =
+    data?.supplierInvoiceNumber?.trim();
+
+  if (!supplierId || !supplierInvoiceNumber) {
+    throw new Error(
+      "Supplier and supplier invoice reference are required."
+    );
+  }
+
+  const existing = await findSupplierInvoiceByReference({
+    supplierId,
+    supplierInvoiceNumber,
   });
 
-  return extractInvoice(response);
+  // Reuse an existing OPEN invoice.
+  if (existing) {
+    const status = String(existing.status ?? "").toUpperCase();
+
+    if (status === "OPEN") {
+      return {
+        ...existing,
+        reusedExisting: true,
+      };
+    }
+
+    if (status === "FINALIZED") {
+      throw new Error(
+        "This supplier invoice already exists and is finalized. Reopen it before attaching another stock receipt."
+      );
+    }
+
+    if (status === "VOIDED") {
+      throw new Error(
+        "This supplier invoice reference belongs to a voided invoice and cannot be reused."
+      );
+    }
+
+    throw new Error(
+      `This supplier invoice already exists with status ${status}.`
+    );
+  }
+
+  // Create a new invoice if no matching reference exists.
+  try {
+    const response = await apiRequest(BASE_URL, {
+      method: "POST",
+      body: {
+        ...data,
+        supplierInvoiceNumber,
+      },
+    });
+
+    return extractInvoice(response);
+  } catch (createError) {
+    // Handle a concurrent request that created the invoice
+    // after our initial lookup but before this POST.
+    let matchingInvoice = null;
+
+    try {
+      matchingInvoice =
+        await findSupplierInvoiceByReference({
+          supplierId,
+          supplierInvoiceNumber,
+        });
+    } catch {
+      // Keep the original POST error if the lookup fails.
+    }
+
+    if (
+      matchingInvoice &&
+      String(matchingInvoice.status ?? "").toUpperCase() ===
+        "OPEN"
+    ) {
+      return {
+        ...matchingInvoice,
+        reusedExisting: true,
+      };
+    }
+
+    throw createError;
+  }
 }
 
 export async function updateSupplierInvoice(invoiceId, data) {

@@ -1,3 +1,4 @@
+
 import { apiRequest } from "@/services/api";
 
 const BASE_URL = "/api/stock/receipts";
@@ -35,11 +36,7 @@ export const getStockReceipts = async (params = {}, signal) => {
   const searchParams = new URLSearchParams();
 
   Object.entries(params).forEach(([key, value]) => {
-    if (
-      value !== undefined &&
-      value !== null &&
-      value !== ""
-    ) {
+    if (value !== undefined && value !== null && value !== "") {
       searchParams.set(key, String(value));
     }
   });
@@ -152,4 +149,58 @@ export const postStockReceipt = async (receiptId) => {
   );
 
   return extractReceipt(response);
+};
+
+// --------------------------------------------------
+// PREVIEW BULK STOCK RECEIPT IMPORT
+// --------------------------------------------------
+
+
+const SUPPORTED_IMPORT_EXTENSIONS = new Set([
+  ".xlsx",
+  ".xls",
+  ".pdf",
+]);
+
+export const previewStockReceiptImport = async (file, signal) => {
+  if (!file) {
+    throw new Error("Please select an Excel or PDF document.");
+  }
+
+  const extension = file.name
+    .slice(file.name.lastIndexOf("."))
+    .toLowerCase();
+
+  if (!SUPPORTED_IMPORT_EXTENSIONS.has(extension)) {
+    throw new Error(
+      "Only Excel (.xlsx, .xls) and PDF documents are supported."
+    );
+  }
+
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error("The document must not exceed 10 MB.");
+  }
+
+  const formData = new FormData();
+
+  formData.append("file", file);
+
+  const response = await apiRequest(
+    `${BASE_URL}/import/preview`,
+    {
+      method: "POST",
+      body: formData,
+      signal,
+    }
+  );
+
+  const preview = response?.data?.preview;
+
+  if (!preview || typeof preview !== "object") {
+    throw new Error(
+      "The server returned an invalid import preview."
+    );
+  }
+
+  return preview;
 };

@@ -168,6 +168,16 @@ enum WebsiteAssetKey {
 }
 
 // --------------------------------------------------
+// EXPENSE ENUMS
+// --------------------------------------------------
+
+enum ExpenseStatus {
+  DRAFT
+  POSTED
+  VOIDED
+}
+
+// --------------------------------------------------
 // USERS & AUTHENTICATION
 // --------------------------------------------------
 
@@ -211,8 +221,11 @@ model User {
   reviewedSaleReturns   SaleReturn[]           @relation("SaleReturnReviewedBy")
   paidSaleRefunds       ReturnRefund[]         @relation("ReturnRefundPaidBy")
   productDemandRequests ProductDemandRequest[] @relation("ProductDemandRequestedBy")
-  profileImageUrl String?
-  profileImageFileId String?
+  createdExpenses       Expense[]              @relation("ExpenseCreatedBy")
+  postedExpenses        Expense[]              @relation("ExpensePostedBy")
+  voidedExpenses        Expense[]              @relation("ExpenseVoidedBy")
+  profileImageUrl       String?
+  profileImageFileId    String?
   notifications         Notification[]
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
@@ -1444,6 +1457,7 @@ model Notification {
   @@index([type, createdAt])
   @@index([referenceId])
 }
+
 model WebsiteAsset {
   id String @id @default(uuid())
 
@@ -1458,4 +1472,71 @@ model WebsiteAsset {
 
   updatedAt DateTime @updatedAt
   createdAt DateTime @default(now())
+}
+
+// --------------------------------------------------
+// OPERATING EXPENSES
+// --------------------------------------------------
+model ExpenseCategory {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  description String?
+  isActive    Boolean @default(true)
+
+  expenses Expense[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Expense {
+  id String @id @default(uuid())
+
+  expenseNumber String @unique
+
+  title       String
+  description String?
+
+  categoryId String
+
+  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  amount Decimal @db.Decimal(16, 2)
+
+  expenseDate DateTime @db.Date
+
+  paymentMethod PaymentMethod
+
+  referenceNumber String?
+  payee           String?
+
+  receiptUrl    String?
+  receiptFileId String?
+
+  status ExpenseStatus @default(DRAFT)
+
+  notes String?
+
+  createdById String
+  createdBy   User   @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  postedById String?
+  postedBy   User?   @relation("ExpensePostedBy", fields: [postedById], references: [id], onDelete: Restrict)
+
+  postedAt DateTime?
+
+  voidedById String?
+  voidedBy   User?   @relation("ExpenseVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  voidedAt   DateTime?
+  voidReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId, expenseDate])
+  @@index([status, expenseDate])
+  @@index([expenseDate])
+  @@index([createdById, createdAt])
+  @@index([paymentMethod, expenseDate])
 }

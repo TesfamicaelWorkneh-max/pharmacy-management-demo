@@ -29,18 +29,28 @@ export async function apiRequest(path, options = {}) {
     signal,
   } = options;
 
- const accessToken =
-  token !== undefined
-    ? token
-    : useAuthStore.getState().accessToken;
+  const accessToken =
+    token !== undefined
+      ? token
+      : useAuthStore.getState().accessToken;
+
+  const isFormData =
+    typeof FormData !== "undefined" &&
+    body instanceof FormData;
 
   const headers = {
     Accept: "application/json",
     ...customHeaders,
   };
 
-  if (body !== undefined) {
+  if (body !== undefined && !isFormData) {
     headers["Content-Type"] = "application/json";
+  }
+
+  if (isFormData) {
+    // Let the browser generate the multipart boundary.
+    delete headers["Content-Type"];
+    delete headers["content-type"];
   }
 
   if (accessToken) {
@@ -54,7 +64,12 @@ export async function apiRequest(path, options = {}) {
       method,
       headers,
       credentials: "include",
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body:
+        body !== undefined
+          ? isFormData
+            ? body
+            : JSON.stringify(body)
+          : undefined,
       signal,
     });
   } catch (error) {
@@ -63,7 +78,8 @@ export async function apiRequest(path, options = {}) {
     }
 
     throw new ApiError({
-      message: "Cannot connect to the pharmacy server. Check your connection.",
+      message:
+        "Cannot connect to the pharmacy server. Check your connection.",
       status: 0,
     });
   }

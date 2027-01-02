@@ -23,6 +23,10 @@ import SalesManagement from "@/features/sales/components/SalesManagement";
 import SalesReturnContainer from "@/features/returns/components/SalesReturnContainer";
 import ReportsContainer from "@/features/reports/components/ReportsContainer";
 import ProductDemandContainer from "@/features/product-demand/components/ProductDemandContainer";
+import ReportExportCenter from "@/features/reports/components/ReportExportCenter";
+import ExpensesContainer from "@/features/expenses/components/ExpensesContainer";
+import ExpenseCategoryManagement from "@/features/expenses/components/ExpenseCategoryManagement";
+
 import LoadingState from "@/components/ui/LoadingState";
 
 import {
@@ -31,7 +35,7 @@ import {
 } from "@/features/dashboard/utils/dashboard.config";
 
 export default function DashboardLayout() {
-  const { user, logout } = useAuth();
+  const { user, accessToken, logout } = useAuth();
 
   const [activePage, setActivePage] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -112,7 +116,7 @@ export default function DashboardLayout() {
   };
 
   const pageTitles = {
-    overview: details.title,
+    overview: details.title || "Dashboard Overview",
     products: "Product Management",
     productReferences: "Product References",
     productDemand: "Product Demand",
@@ -125,6 +129,9 @@ export default function DashboardLayout() {
     purchases: "Purchases",
     stockReceiving: "Stock Receiving",
     supplierInvoices: "Supplier Invoices",
+    reportExportCenter: "Report & Export Center",
+    expenses: "Expense Management",
+    expenseCategories: "Expense Categories",
     account: "Account Settings",
   };
 
@@ -155,6 +162,8 @@ export default function DashboardLayout() {
 
         <div className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto w-full max-w-[1600px]">
+            {/* OVERVIEW */}
+
             {activePage === "overview" && (
               <DashboardOverview
                 user={user}
@@ -163,55 +172,107 @@ export default function DashboardLayout() {
               />
             )}
 
+            {/* PRODUCTS */}
+
             {activePage === "products" && (
               <ProductManagement user={user} />
             )}
+
+            {/* PRODUCT REFERENCES */}
 
             {activePage === "productReferences" && (
               <ProductReferenceManagement />
             )}
 
+            {/* PRODUCT DEMAND */}
+
             {activePage === "productDemand" && (
               <ProductDemandContainer user={user} />
             )}
+
+            {/* INVENTORY */}
 
             {activePage === "inventory" && user.role === "MANAGER" && (
               <InventoryManagement user={user} />
             )}
 
+            {/* REPORTS */}
+
             {activePage === "reports" && user.role === "MANAGER" && (
               <ReportsContainer />
             )}
+
+            {/* SALES */}
 
             {activePage === "sales" && (
               <SalesManagement user={user} />
             )}
 
+            {/* RETURNS */}
+
             {activePage === "returns" && (
               <SalesReturnContainer role={user.role} />
             )}
+
+            {/* SUPPLIERS */}
 
             {activePage === "suppliers" && (
               <SuppliersPage userRole={user.role} />
             )}
 
-            {activePage === "supplierInvoices" && user.role === "MANAGER" && (
-              <SupplierInvoiceContainer />
-            )}
+            {/* SUPPLIER INVOICES */}
 
-            {activePage === "stockReceiving" && user.role === "MANAGER" && (
-              <StockReceivingContainer canManagePrices={true} />
-            )}
+            {activePage === "supplierInvoices" &&
+              user.role === "MANAGER" && (
+                <SupplierInvoiceContainer />
+              )}
+
+            {/* STOCK RECEIVING */}
+
+            {activePage === "stockReceiving" &&
+              user.role === "MANAGER" && (
+                <StockReceivingContainer canManagePrices={true} />
+              )}
+
+            {/* EMPLOYEES */}
 
             {activePage === "employees" && user.role === "MANAGER" && (
               <EmployeeManagement />
             )}
+
+            {/* REPORT EXPORT CENTER */}
+
+            {activePage === "reportExportCenter" &&
+              user.role === "MANAGER" && (
+                <ReportExportCenter />
+              )}
+
+            {/* EXPENSE MANAGEMENT */}
+
+            {activePage === "expenses" &&
+              user.role === "MANAGER" && (
+                <ExpensesContainer />
+              )}
+
+            {/* EXPENSE CATEGORIES */}
+
+        {activePage === "expenseCategories" &&
+  user.role === "MANAGER" && (
+    <ExpenseCategoryManagement
+      token={accessToken}
+      isManager={user.role === "MANAGER"}
+    />
+  )}
+
+            {/* ACCOUNT */}
 
             {activePage === "account" && (
               <AccountSettings />
             )}
           </div>
         </div>
+
+        {/* FOOTER */}
 
         <footer className="flex flex-col gap-2 border-t border-gray-200 bg-white px-4 py-4 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between sm:px-8 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-400">
           <span>

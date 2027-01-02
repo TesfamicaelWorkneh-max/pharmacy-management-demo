@@ -10,6 +10,8 @@ export const runTransaction = async (callback) => {
     async (tx) => callback(tx),
     {
       isolationLevel: "Serializable",
+       maxWait: 10000,
+       timeout: 30000,
     }
   );
 };

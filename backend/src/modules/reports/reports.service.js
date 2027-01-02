@@ -1,4 +1,3 @@
-
 import { prisma } from "../../config/database.js";
 import AppError from "../../utils/appError.js";
 
@@ -8,6 +7,10 @@ import {
   calculateSalesSummary,
   calculateRefundPayoutTotals,
   groupSalesByPeriod,
+  getBusinessDateKey,
+  getBusinessWeekKey,
+  getBusinessMonthKey,
+  getBusinessYearKey,
   sumMoney,
   sumCosts,
   addMoney,
@@ -26,6 +29,8 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
 const BUSINESS_TIME_ZONE = "Africa/Addis_Ababa";
+
+const EXPIRY_WINDOW_MONTHS = 3;
 
 // --------------------------------------------------
 // GENERAL HELPERS
@@ -115,9 +120,6 @@ const getPeriod = (period) => {
 // EXACT COST COMPARISON
 // --------------------------------------------------
 
-// Costs use six decimal places.
-// BigInt avoids floating-point sorting errors.
-
 const toScaledCost = (value) => {
   const stringValue = String(value);
 
@@ -153,11 +155,46 @@ const compareCosts = (a, b) => {
 };
 
 // --------------------------------------------------
-// DATABASE SNAPSHOT
+// EXACT COST MULTIPLICATION
 // --------------------------------------------------
 
-// All queries in one report use a consistent
-// PostgreSQL RepeatableRead database snapshot.
+// Cost is stored in six decimal places.
+// Quantity is converted to an integer for exact multiplication.
+
+const multiplyCostByQuantity = (unitCost, quantity) => {
+  const scaledCost = toScaledCost(unitCost);
+  const normalizedQuantity = Number(quantity);
+
+  if (
+    !Number.isFinite(normalizedQuantity) ||
+    normalizedQuantity < 0
+  ) {
+    throw new Error("Invalid inventory quantity.");
+  }
+
+  const quantityScaled = BigInt(
+    Math.round(normalizedQuantity)
+  );
+
+  const result = scaledCost * quantityScaled;
+
+  const sign = result < 0n ? "-" : "";
+  const absolute = result < 0n ? -result : result;
+
+  const whole = absolute / 1_000_000n;
+  const fraction = absolute % 1_000_000n;
+
+  return (
+    sign +
+    whole.toString() +
+    "." +
+    fraction.toString().padStart(6, "0")
+  );
+};
+
+// --------------------------------------------------
+// DATABASE SNAPSHOT
+// --------------------------------------------------
 
 const withReportSnapshot = async (callback) => {
   return prisma.$transaction(
@@ -239,12 +276,226 @@ const calculateReturnActivity = (returns) => {
 };
 
 // --------------------------------------------------
-// PAYMENT GROUP NORMALIZATION
+// EXPENSE SUMMARY
 // --------------------------------------------------
 
-// Repository groupBy results are grouped by payment method.
-// These totals represent confirmed payment activity during
-// the selected confirmation-date period.
+const calculateExpenseSummary = (expenses) => {
+  const totalExpenses = sumMoney(
+    expenses.map((expense) => expense.amount)
+  );
+
+  const byCategory = new Map();
+
+  for (const expense of expenses) {
+    const categoryId = expense.categoryId;
+    const categoryName =
+      expense.category?.name ?? "Uncategorized";
+
+    if (!byCategory.has(categoryId)) {
+      byCategory.set(categoryId, {
+        categoryId,
+        categoryName,
+        expenseCount: 0,
+        totalAmount: "0.00",
+      });
+    }
+
+    const group = byCategory.get(categoryId);
+
+    group.expenseCount += 1;
+
+    group.totalAmount = addMoney(
+      group.totalAmount,
+      expense.amount
+    );
+  }
+
+  return {
+    expenseCount: expenses.length,
+    totalExpenses,
+
+    byCategory: [...byCategory.values()].sort(
+      (a, b) =>
+        compareCosts(
+          moneyToCost(b.totalAmount),
+          moneyToCost(a.totalAmount)
+        )
+    ),
+  };
+};
+
+// --------------------------------------------------
+// NET PROFIT
+// --------------------------------------------------
+
+const calculateNetProfit = (
+  adjustedGrossProfit,
+  totalExpenses
+) => {
+  return subtractCosts(
+    adjustedGrossProfit,
+    moneyToCost(totalExpenses)
+  );
+};
+
+// --------------------------------------------------
+// PROFIT + EXPENSE SUMMARY
+// --------------------------------------------------
+
+const calculateProfitSummary = (
+  salesFinancials,
+  expenses
+) => {
+  const expenseSummary = calculateExpenseSummary(expenses);
+
+  const netProfit = calculateNetProfit(
+    salesFinancials.adjustedGrossProfit,
+    expenseSummary.totalExpenses
+  );
+
+  return {
+    grossProfit: salesFinancials.adjustedGrossProfit,
+
+    operatingExpenses: expenseSummary.totalExpenses,
+
+    netProfit,
+
+    expenseCount: expenseSummary.expenseCount,
+  };
+};
+
+// --------------------------------------------------
+// EXPENSE PERIOD GROUPING
+// --------------------------------------------------
+
+const getExpensePeriodKey = (expenseDate, period) => {
+  switch (period) {
+    case "day":
+      return getBusinessDateKey(expenseDate);
+
+    case "week":
+      return getBusinessWeekKey(expenseDate);
+
+    case "month":
+      return getBusinessMonthKey(expenseDate);
+
+    case "year":
+      return getBusinessYearKey(expenseDate);
+
+    default:
+      throw new AppError(
+        "Period must be day, week, month, or year.",
+        400
+      );
+  }
+};
+
+const groupExpensesByPeriod = (expenses, period) => {
+  const groups = new Map();
+
+  for (const expense of expenses) {
+    const key = getExpensePeriodKey(
+      expense.expenseDate,
+      period
+    );
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        period: key,
+        expenseCount: 0,
+        operatingExpenses: "0.00",
+      });
+    }
+
+    const group = groups.get(key);
+
+    group.expenseCount += 1;
+
+    group.operatingExpenses = addMoney(
+      group.operatingExpenses,
+      expense.amount
+    );
+  }
+
+  return [...groups.values()];
+};
+
+// --------------------------------------------------
+// NET PROFIT TREND
+// --------------------------------------------------
+
+const buildNetProfitTrend = (
+  sales,
+  expenses,
+  period
+) => {
+  const salesGroups = groupSalesByPeriod(
+    sales,
+    period
+  );
+
+  const expenseGroups = groupExpensesByPeriod(
+    expenses,
+    period
+  );
+
+  const groups = new Map();
+
+  for (const salesGroup of salesGroups) {
+    groups.set(salesGroup.period, {
+      ...salesGroup,
+      expenseCount: 0,
+      operatingExpenses: "0.00",
+      netProfit: "0.000000",
+    });
+  }
+
+  for (const expenseGroup of expenseGroups) {
+    if (!groups.has(expenseGroup.period)) {
+      groups.set(expenseGroup.period, {
+        period: expenseGroup.period,
+
+        saleCount: 0,
+        grossSales: "0.00",
+        originalCost: "0.000000",
+        approvedReturns: "0.00",
+        restockedCostRecovery: "0.000000",
+        quarantinedCost: "0.000000",
+        writtenOffCost: "0.000000",
+
+        netRevenue: "0.00",
+        adjustedCost: "0.000000",
+        adjustedGrossProfit: "0.000000",
+
+        expenseCount: 0,
+        operatingExpenses: "0.00",
+        netProfit: "0.000000",
+      });
+    }
+
+    const group = groups.get(expenseGroup.period);
+
+    group.expenseCount = expenseGroup.expenseCount;
+
+    group.operatingExpenses =
+      expenseGroup.operatingExpenses;
+  }
+
+  for (const group of groups.values()) {
+    group.netProfit = calculateNetProfit(
+      group.adjustedGrossProfit,
+      group.operatingExpenses
+    );
+  }
+
+  return [...groups.values()].sort(
+    (a, b) => a.period.localeCompare(b.period)
+  );
+};
+
+// --------------------------------------------------
+// PAYMENT GROUP NORMALIZATION
+// --------------------------------------------------
 
 const normalizeConfirmedPaymentGroups = (groups) => {
   return Object.fromEntries(
@@ -271,6 +522,7 @@ export const getOverview = async (filters) => {
       approvedReturns,
       refundPayouts,
       confirmedPaymentGroups,
+      expenses,
     ] = await Promise.all([
       reportsRepository.findSalesForPeriod(
         dateRange,
@@ -291,6 +543,11 @@ export const getOverview = async (filters) => {
         dateRange,
         tx
       ),
+
+      reportsRepository.findPostedExpensesForPeriod(
+        dateRange,
+        tx
+      ),
     ]);
 
     const salesFinancials = calculateSalesSummary(sales);
@@ -306,6 +563,15 @@ export const getOverview = async (filters) => {
 
     const refundTotals = calculateRefundPayoutTotals(
       refundPayouts
+    );
+
+    const profitSummary = calculateProfitSummary(
+      salesFinancials,
+      expenses
+    );
+
+    const expenseSummary = calculateExpenseSummary(
+      expenses
     );
 
     return {
@@ -330,6 +596,16 @@ export const getOverview = async (filters) => {
       },
 
       returnActivity,
+
+      profit: {
+        grossProfit: profitSummary.grossProfit,
+        operatingExpenses:
+          profitSummary.operatingExpenses,
+        netProfit: profitSummary.netProfit,
+        expenseCount: profitSummary.expenseCount,
+      },
+
+      expenses: expenseSummary,
 
       payments: {
         byMethod: paymentTotals,
@@ -358,15 +634,27 @@ export const getProfitTrend = async (filters) => {
   const period = getPeriod(filters.period ?? "day");
 
   return withReportSnapshot(async (tx) => {
-    const sales = await reportsRepository.findSalesForPeriod(
-      dateRange,
-      tx
-    );
+    const [sales, expenses] = await Promise.all([
+      reportsRepository.findSalesForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findPostedExpensesForPeriod(
+        dateRange,
+        tx
+      ),
+    ]);
 
     return {
       period,
       timeZone: BUSINESS_TIME_ZONE,
-      results: groupSalesByPeriod(sales, period),
+
+      results: buildNetProfitTrend(
+        sales,
+        expenses,
+        period
+      ),
     };
   });
 };
@@ -379,7 +667,6 @@ const buildProductProfitability = (saleItems) => {
   const groups = new Map();
 
   for (const item of saleItems) {
-    // Preserve different historical product names and SKUs.
     const key = [
       item.productId,
       item.productNameSnapshot,
@@ -422,7 +709,10 @@ const buildProductProfitability = (saleItems) => {
           (returnItem) =>
             returnItem.disposition === "RESTOCK"
         )
-        .map((returnItem) => returnItem.costAmount ?? "0")
+        .map(
+          (returnItem) =>
+            returnItem.costAmount ?? "0"
+        )
     );
 
     const quarantinedCost = sumCosts(
@@ -431,7 +721,10 @@ const buildProductProfitability = (saleItems) => {
           (returnItem) =>
             returnItem.disposition === "QUARANTINE"
         )
-        .map((returnItem) => returnItem.costAmount ?? "0")
+        .map(
+          (returnItem) =>
+            returnItem.costAmount ?? "0"
+        )
     );
 
     const writtenOffCost = sumCosts(
@@ -440,7 +733,10 @@ const buildProductProfitability = (saleItems) => {
           (returnItem) =>
             returnItem.disposition === "WRITE_OFF"
         )
-        .map((returnItem) => returnItem.costAmount ?? "0")
+        .map(
+          (returnItem) =>
+            returnItem.costAmount ?? "0"
+        )
     );
 
     group.grossSales = addMoney(
@@ -588,7 +884,10 @@ const buildCategoryProfitability = (saleItems) => {
           (returnItem) =>
             returnItem.disposition === "RESTOCK"
         )
-        .map((returnItem) => returnItem.costAmount ?? "0")
+        .map(
+          (returnItem) =>
+            returnItem.costAmount ?? "0"
+        )
     );
 
     const quarantinedCost = sumCosts(
@@ -597,7 +896,10 @@ const buildCategoryProfitability = (saleItems) => {
           (returnItem) =>
             returnItem.disposition === "QUARANTINE"
         )
-        .map((returnItem) => returnItem.costAmount ?? "0")
+        .map(
+          (returnItem) =>
+            returnItem.costAmount ?? "0"
+        )
     );
 
     const writtenOffCost = sumCosts(
@@ -606,7 +908,10 @@ const buildCategoryProfitability = (saleItems) => {
           (returnItem) =>
             returnItem.disposition === "WRITE_OFF"
         )
-        .map((returnItem) => returnItem.costAmount ?? "0")
+        .map(
+          (returnItem) =>
+            returnItem.costAmount ?? "0"
+        )
     );
 
     group.productCount.add(item.productId);
@@ -829,6 +1134,113 @@ export const getReturnsReport = async (filters) => {
 // PERIOD COMPARISON
 // --------------------------------------------------
 
+const calculatePercentageChange = (
+  currentValue,
+  previousValue
+) => {
+  const currentAmount = Number(currentValue);
+  const previousAmount = Number(previousValue);
+
+  if (previousAmount === 0) {
+    return null;
+  }
+
+  return Number(
+    (
+      ((currentAmount - previousAmount) /
+        Math.abs(previousAmount)) *
+      100
+    ).toFixed(2)
+  );
+};
+
+const buildProfitComparison = (
+  dateRange,
+  previousRange,
+  currentSales,
+  previousSales,
+  currentExpenses,
+  previousExpenses
+) => {
+  const currentSalesFinancials =
+    calculateSalesSummary(currentSales);
+
+  const previousSalesFinancials =
+    calculateSalesSummary(previousSales);
+
+  const currentProfit = calculateProfitSummary(
+    currentSalesFinancials,
+    currentExpenses
+  );
+
+  const previousProfit = calculateProfitSummary(
+    previousSalesFinancials,
+    previousExpenses
+  );
+
+  const current = {
+    startDate: dateRange.startDate,
+    endDate: dateRange.endDate,
+
+    ...currentSalesFinancials,
+
+    ...currentProfit,
+  };
+
+  const previous = {
+    startDate: previousRange.startDate,
+    endDate: previousRange.endDate,
+
+    ...previousSalesFinancials,
+
+    ...previousProfit,
+  };
+
+  return {
+    current,
+    previous,
+
+    changes: {
+      grossSalesPercentage: calculatePercentageChange(
+        current.grossSales,
+        previous.grossSales
+      ),
+
+      netRevenuePercentage: calculatePercentageChange(
+        current.netRevenue,
+        previous.netRevenue
+      ),
+
+      adjustedGrossProfitPercentage:
+        calculatePercentageChange(
+          current.adjustedGrossProfit,
+          previous.adjustedGrossProfit
+        ),
+
+      operatingExpensesPercentage:
+        calculatePercentageChange(
+          current.operatingExpenses,
+          previous.operatingExpenses
+        ),
+
+      netProfitPercentage: calculatePercentageChange(
+        current.netProfit,
+        previous.netProfit
+      ),
+
+      saleCountPercentage: calculatePercentageChange(
+        String(current.saleCount),
+        String(previous.saleCount)
+      ),
+
+      expenseCountPercentage: calculatePercentageChange(
+        String(current.expenseCount),
+        String(previous.expenseCount)
+      ),
+    },
+  };
+};
+
 export const getComparison = async (filters) => {
   const dateRange = validateDateRange(filters);
 
@@ -850,6 +1262,8 @@ export const getComparison = async (filters) => {
     const [
       currentSales,
       previousSales,
+      currentExpenses,
+      previousExpenses,
     ] = await Promise.all([
       reportsRepository.findSalesForPeriod(
         dateRange,
@@ -860,74 +1274,810 @@ export const getComparison = async (filters) => {
         previousRange,
         tx
       ),
+
+      reportsRepository.findPostedExpensesForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findPostedExpensesForPeriod(
+        previousRange,
+        tx
+      ),
     ]);
 
-    const current = calculateSalesSummary(currentSales);
+    return buildProfitComparison(
+      dateRange,
+      previousRange,
+      currentSales,
+      previousSales,
+      currentExpenses,
+      previousExpenses
+    );
+  });
+};
 
-    const previous = calculateSalesSummary(previousSales);
+// --------------------------------------------------
+// INVENTORY REPORT HELPERS
+// --------------------------------------------------
 
-    const calculateChange = (currentValue, previousValue) => {
-      const currentAmount = Number(currentValue);
-      const previousAmount = Number(previousValue);
+const toNumber = (value) => {
+  const result = Number(value ?? 0);
 
-      if (previousAmount === 0) {
-        return null;
-      }
+  return Number.isFinite(result)
+    ? result
+    : 0;
+};
 
-      return Number(
-        (
-          ((currentAmount - previousAmount) /
-            Math.abs(previousAmount)) *
-          100
-        ).toFixed(2)
-      );
-    };
+const getBusinessToday = () => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: BUSINESS_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value])
+  );
+
+  return new Date(
+    `${values.year}-${values.month}-${values.day}T00:00:00.000Z`
+  );
+};
+
+const addCalendarMonths = (date, months) => {
+  const result = new Date(date);
+
+  const originalDay = result.getUTCDate();
+
+  result.setUTCDate(1);
+  result.setUTCMonth(result.getUTCMonth() + months);
+
+  const lastDayOfTargetMonth = new Date(
+    Date.UTC(
+      result.getUTCFullYear(),
+      result.getUTCMonth() + 1,
+      0
+    )
+  ).getUTCDate();
+
+  result.setUTCDate(
+    Math.min(originalDay, lastDayOfTargetMonth)
+  );
+
+  return result;
+};
+
+const getExpiryWindowEnd = () => {
+  const today = getBusinessToday();
+
+  return addCalendarMonths(
+    today,
+    EXPIRY_WINDOW_MONTHS
+  );
+};
+
+const isDateBefore = (date, comparisonDate) => {
+  if (!date) {
+    return false;
+  }
+
+  return new Date(date).getTime() <
+    new Date(comparisonDate).getTime();
+};
+
+const isDateOnOrBefore = (date, comparisonDate) => {
+  if (!date) {
+    return false;
+  }
+
+  return new Date(date).getTime() <=
+    new Date(comparisonDate).getTime();
+};
+
+const getBatchAvailability = (batch, today) => {
+  const quantity = toNumber(batch.remainingQuantity);
+
+  if (quantity <= 0) {
+    return "OUT_OF_STOCK";
+  }
+
+  if (batch.status === "QUARANTINED") {
+    return "QUARANTINED";
+  }
+
+  if (batch.status === "RECALLED") {
+    return "RECALLED";
+  }
+
+  if (
+    batch.status === "EXPIRED" ||
+    isDateBefore(batch.expiryDate, today)
+  ) {
+    return "EXPIRED";
+  }
+
+  if (batch.status !== "ACTIVE") {
+    return "OTHER_UNAVAILABLE";
+  }
+
+  return "SELLABLE";
+};
+
+const calculateBatchValue = (batch) => {
+  return multiplyCostByQuantity(
+    batch.purchasePrice,
+    batch.remainingQuantity
+  );
+};
+
+const calculateInventoryTotals = (batches) => {
+  const totals = {
+    totalQuantity: 0,
+    sellableQuantity: 0,
+    expiredQuantity: 0,
+    quarantinedQuantity: 0,
+    recalledQuantity: 0,
+    otherUnavailableQuantity: 0,
+    outOfStockBatchCount: 0,
+
+    totalValue: "0.000000",
+    sellableValue: "0.000000",
+    expiredValue: "0.000000",
+    quarantinedValue: "0.000000",
+    recalledValue: "0.000000",
+    otherUnavailableValue: "0.000000",
+  };
+
+  const today = getBusinessToday();
+
+  for (const batch of batches) {
+    const quantity = toNumber(batch.remainingQuantity);
+
+    const availability = getBatchAvailability(
+      batch,
+      today
+    );
+
+    const value = calculateBatchValue(batch);
+
+    totals.totalQuantity += quantity;
+
+    totals.totalValue = addCosts(
+      totals.totalValue,
+      value
+    );
+
+    switch (availability) {
+      case "SELLABLE":
+        totals.sellableQuantity += quantity;
+
+        totals.sellableValue = addCosts(
+          totals.sellableValue,
+          value
+        );
+
+        break;
+
+      case "EXPIRED":
+        totals.expiredQuantity += quantity;
+
+        totals.expiredValue = addCosts(
+          totals.expiredValue,
+          value
+        );
+
+        break;
+
+      case "QUARANTINED":
+        totals.quarantinedQuantity += quantity;
+
+        totals.quarantinedValue = addCosts(
+          totals.quarantinedValue,
+          value
+        );
+
+        break;
+
+      case "RECALLED":
+        totals.recalledQuantity += quantity;
+
+        totals.recalledValue = addCosts(
+          totals.recalledValue,
+          value
+        );
+
+        break;
+
+      case "OTHER_UNAVAILABLE":
+        totals.otherUnavailableQuantity += quantity;
+
+        totals.otherUnavailableValue = addCosts(
+          totals.otherUnavailableValue,
+          value
+        );
+
+        break;
+
+      case "OUT_OF_STOCK":
+        totals.outOfStockBatchCount += 1;
+        break;
+    }
+  }
+
+  return totals;
+};
+
+const buildInventoryProductRows = (products) => {
+  const today = getBusinessToday();
+
+  return products.map((product) => {
+    const batches = product.batches ?? [];
+
+    const totals = calculateInventoryTotals(batches);
+
+    const sellableUnitExists = (product.units ?? []).some(
+      (unit) => unit.isActive && unit.isSellable
+    );
 
     return {
-      current: {
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-        ...current,
-      },
+      productId: product.id,
+      productName: product.name,
+      sku: product.sku,
+      categoryId: product.category?.id ?? null,
+      categoryName: product.category?.name ?? "Uncategorized",
+      productProfile:
+        product.category?.productProfile ?? null,
+      isActive: product.isActive,
+      reorderLevel: toNumber(product.reorderLevel),
+      hasActiveSellableUnit: sellableUnitExists,
 
-      previous: {
-        startDate: previousRange.startDate,
-        endDate: previousRange.endDate,
-        ...previous,
-      },
+      ...totals,
 
-      changes: {
-        grossSalesPercentage: calculateChange(
-          current.grossSales,
-          previous.grossSales
-        ),
+      isLowStock:
+        product.isActive &&
+        sellableUnitExists &&
+        totals.sellableQuantity <
+          toNumber(product.reorderLevel),
 
-        netRevenuePercentage: calculateChange(
-          current.netRevenue,
-          previous.netRevenue
-        ),
-
-        adjustedGrossProfitPercentage: calculateChange(
-          current.adjustedGrossProfit,
-          previous.adjustedGrossProfit
-        ),
-
-        saleCountPercentage: calculateChange(
-          String(current.saleCount),
-          String(previous.saleCount)
-        ),
-      },
+      batches: batches.map((batch) => ({
+        ...batch,
+        remainingQuantity: toNumber(batch.remainingQuantity),
+        purchasePrice: batch.purchasePrice?.toString() ?? "0",
+        availability: getBatchAvailability(batch, today),
+        inventoryValue: calculateBatchValue(batch),
+      })),
     };
   });
+};
+
+// --------------------------------------------------
+// EXPIRY REPORT
+// --------------------------------------------------
+
+const buildExpiryReport = (products) => {
+  const today = getBusinessToday();
+  const expiryWindowEnd = getExpiryWindowEnd();
+
+  const results = [];
+
+  for (const product of products) {
+    for (const batch of product.batches ?? []) {
+      const quantity = toNumber(batch.remainingQuantity);
+
+      if (quantity <= 0 || !batch.expiryDate) {
+        continue;
+      }
+
+      const expiryDate = new Date(batch.expiryDate);
+
+      const expired = isDateBefore(
+        expiryDate,
+        today
+      );
+
+      const expiringSoon =
+        !expired &&
+        isDateOnOrBefore(
+          expiryDate,
+          expiryWindowEnd
+        );
+
+      if (!expired && !expiringSoon) {
+        continue;
+      }
+
+      results.push({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+
+        categoryId: product.category?.id ?? null,
+        categoryName:
+          product.category?.name ?? "Uncategorized",
+
+        batchId: batch.id,
+        batchNumber: batch.batchNumber,
+        batchStatus: batch.status,
+
+        expiryDate: batch.expiryDate,
+        remainingQuantity: quantity,
+        purchasePrice: batch.purchasePrice?.toString() ?? "0",
+
+        inventoryValue: calculateBatchValue(batch),
+
+        expiryStatus: expired
+          ? "EXPIRED"
+          : "EXPIRING_SOON",
+
+        daysUntilExpiry: Math.ceil(
+          (
+            expiryDate.getTime() -
+            today.getTime()
+          ) /
+          (1000 * 60 * 60 * 24)
+        ),
+      });
+    }
+  }
+
+  results.sort((a, b) => {
+    const dateComparison =
+      new Date(a.expiryDate) - new Date(b.expiryDate);
+
+    return (
+      dateComparison ||
+      a.productName.localeCompare(b.productName)
+    );
+  });
+
+  const expiredItems = results.filter(
+    (item) => item.expiryStatus === "EXPIRED"
+  );
+
+  const expiringSoonItems = results.filter(
+    (item) => item.expiryStatus === "EXPIRING_SOON"
+  );
+
+  return {
+    summary: {
+      totalBatchCount: results.length,
+      expiredBatchCount: expiredItems.length,
+      expiringSoonBatchCount: expiringSoonItems.length,
+
+      expiredQuantity: expiredItems.reduce(
+        (total, item) => total + item.remainingQuantity,
+        0
+      ),
+
+      expiringSoonQuantity: expiringSoonItems.reduce(
+        (total, item) => total + item.remainingQuantity,
+        0
+      ),
+
+      expiredValue: sumCosts(
+        expiredItems.map((item) => item.inventoryValue)
+      ),
+
+      expiringSoonValue: sumCosts(
+        expiringSoonItems.map((item) => item.inventoryValue)
+      ),
+
+      expiryWindowMonths: EXPIRY_WINDOW_MONTHS,
+    },
+
+    results,
+    total: results.length,
+  };
+};
+
+// --------------------------------------------------
+// LOW STOCK REPORT
+// --------------------------------------------------
+
+const buildLowStockReport = (inventoryProducts) => {
+  const results = inventoryProducts
+    .filter((product) => product.isLowStock)
+    .map((product) => ({
+      productId: product.productId,
+      productName: product.productName,
+      sku: product.sku,
+
+      categoryId: product.categoryId,
+      categoryName: product.categoryName,
+      productProfile: product.productProfile,
+
+      isActive: product.isActive,
+      reorderLevel: product.reorderLevel,
+
+      sellableQuantity: product.sellableQuantity,
+
+      shortageQuantity: Math.max(
+        0,
+        product.reorderLevel -
+          product.sellableQuantity
+      ),
+
+      sellableValue: product.sellableValue,
+    }))
+    .sort((a, b) => {
+      const shortageComparison =
+        b.shortageQuantity - a.shortageQuantity;
+
+      return (
+        shortageComparison ||
+        a.productName.localeCompare(b.productName)
+      );
+    });
+
+  return {
+    summary: {
+      lowStockProductCount: results.length,
+
+      totalShortageQuantity: results.reduce(
+        (total, product) =>
+          total + product.shortageQuantity,
+        0
+      ),
+
+      totalSellableValue: sumCosts(
+        results.map((product) => product.sellableValue)
+      ),
+    },
+
+    results,
+    total: results.length,
+  };
+};
+
+// --------------------------------------------------
+// INVENTORY VALUATION REPORT
+// --------------------------------------------------
+
+const buildInventoryValuationReport = (
+  inventoryProducts
+) => {
+  const categoryGroups = new Map();
+
+  for (const product of inventoryProducts) {
+    const categoryKey =
+      product.categoryId ??
+      product.categoryName ??
+      "uncategorized";
+
+    if (!categoryGroups.has(categoryKey)) {
+      categoryGroups.set(categoryKey, {
+        categoryId: product.categoryId,
+        categoryName: product.categoryName,
+
+        productCount: 0,
+
+        totalQuantity: 0,
+        sellableQuantity: 0,
+        expiredQuantity: 0,
+        quarantinedQuantity: 0,
+        recalledQuantity: 0,
+        otherUnavailableQuantity: 0,
+
+        totalValue: "0.000000",
+        sellableValue: "0.000000",
+        expiredValue: "0.000000",
+        quarantinedValue: "0.000000",
+        recalledValue: "0.000000",
+        otherUnavailableValue: "0.000000",
+      });
+    }
+
+    const group = categoryGroups.get(categoryKey);
+
+    group.productCount += 1;
+
+    group.totalQuantity += product.totalQuantity;
+    group.sellableQuantity += product.sellableQuantity;
+    group.expiredQuantity += product.expiredQuantity;
+    group.quarantinedQuantity +=
+      product.quarantinedQuantity;
+    group.recalledQuantity += product.recalledQuantity;
+    group.otherUnavailableQuantity +=
+      product.otherUnavailableQuantity;
+
+    group.totalValue = addCosts(
+      group.totalValue,
+      product.totalValue
+    );
+
+    group.sellableValue = addCosts(
+      group.sellableValue,
+      product.sellableValue
+    );
+
+    group.expiredValue = addCosts(
+      group.expiredValue,
+      product.expiredValue
+    );
+
+    group.quarantinedValue = addCosts(
+      group.quarantinedValue,
+      product.quarantinedValue
+    );
+
+    group.recalledValue = addCosts(
+      group.recalledValue,
+      product.recalledValue
+    );
+
+    group.otherUnavailableValue = addCosts(
+      group.otherUnavailableValue,
+      product.otherUnavailableValue
+    );
+  }
+
+  const summary = {
+    productCount: inventoryProducts.length,
+
+    totalQuantity: 0,
+    sellableQuantity: 0,
+    expiredQuantity: 0,
+    quarantinedQuantity: 0,
+    recalledQuantity: 0,
+    otherUnavailableQuantity: 0,
+
+    totalValue: "0.000000",
+    sellableValue: "0.000000",
+    expiredValue: "0.000000",
+    quarantinedValue: "0.000000",
+    recalledValue: "0.000000",
+    otherUnavailableValue: "0.000000",
+  };
+
+  for (const product of inventoryProducts) {
+    summary.totalQuantity += product.totalQuantity;
+    summary.sellableQuantity += product.sellableQuantity;
+    summary.expiredQuantity += product.expiredQuantity;
+    summary.quarantinedQuantity +=
+      product.quarantinedQuantity;
+    summary.recalledQuantity += product.recalledQuantity;
+    summary.otherUnavailableQuantity +=
+      product.otherUnavailableQuantity;
+
+    summary.totalValue = addCosts(
+      summary.totalValue,
+      product.totalValue
+    );
+
+    summary.sellableValue = addCosts(
+      summary.sellableValue,
+      product.sellableValue
+    );
+
+    summary.expiredValue = addCosts(
+      summary.expiredValue,
+      product.expiredValue
+    );
+
+    summary.quarantinedValue = addCosts(
+      summary.quarantinedValue,
+      product.quarantinedValue
+    );
+
+    summary.recalledValue = addCosts(
+      summary.recalledValue,
+      product.recalledValue
+    );
+
+    summary.otherUnavailableValue = addCosts(
+      summary.otherUnavailableValue,
+      product.otherUnavailableValue
+    );
+  }
+
+  const sortedProducts = [...inventoryProducts].sort(
+    (a, b) =>
+      compareCosts(b.totalValue, a.totalValue) ||
+      a.productName.localeCompare(b.productName)
+  );
+
+  const sortedBatches = inventoryProducts
+    .flatMap((product) =>
+      product.batches.map((batch) => ({
+        productId: product.productId,
+        productName: product.productName,
+        sku: product.sku,
+
+        categoryId: product.categoryId,
+        categoryName: product.categoryName,
+
+        batchId: batch.id,
+        batchNumber: batch.batchNumber,
+        batchStatus: batch.status,
+        availability: batch.availability,
+
+        expiryDate: batch.expiryDate,
+        receivedAt: batch.receivedAt,
+
+        remainingQuantity: batch.remainingQuantity,
+        purchasePrice: batch.purchasePrice,
+        inventoryValue: batch.inventoryValue,
+      }))
+    )
+    .sort(
+      (a, b) =>
+        compareCosts(
+          b.inventoryValue,
+          a.inventoryValue
+        ) ||
+        a.productName.localeCompare(b.productName)
+    );
+
+  return {
+    summary,
+
+    byCategory: [...categoryGroups.values()].sort(
+      (a, b) =>
+        compareCosts(b.totalValue, a.totalValue) ||
+        a.categoryName.localeCompare(b.categoryName)
+    ),
+
+    byProduct: sortedProducts,
+
+    byBatch: sortedBatches,
+
+    totalProducts: sortedProducts.length,
+    totalBatches: sortedBatches.length,
+  };
+};
+
+// --------------------------------------------------
+// LOSS REPORT
+// --------------------------------------------------
+
+const buildLossReport = (
+  writeOffs,
+  returnLossItems
+) => {
+  const writeOffResults = [];
+
+  for (const writeOff of writeOffs) {
+    for (const item of writeOff.items ?? []) {
+      const quantity = toNumber(item.writeOffQuantity);
+
+      const unitCost =
+        item.productBatch?.purchasePrice ?? "0";
+
+      const lossCost = multiplyCostByQuantity(
+        unitCost,
+        quantity
+      );
+
+      writeOffResults.push({
+        lossType: "STOCK_WRITE_OFF",
+
+        date: writeOff.postedAt,
+
+        referenceId: writeOff.id,
+        referenceNumber: writeOff.writeOffNumber,
+
+        reason: writeOff.reason,
+        notes: item.notes ?? writeOff.notes ?? null,
+
+        productId: item.productId,
+        productName: item.product?.name ?? "Unknown Product",
+        sku: item.product?.sku ?? null,
+
+        batchId: item.productBatchId,
+        batchNumber:
+          item.productBatch?.batchNumber ?? null,
+
+        quantity,
+
+        unitCost: String(unitCost),
+        lossCost,
+      });
+    }
+  }
+
+  const returnLossResults = returnLossItems.map(
+    (item) => ({
+      lossType:
+        item.disposition === "QUARANTINE"
+          ? "RETURN_QUARANTINE"
+          : "RETURN_WRITE_OFF",
+
+      date: item.saleReturn.reviewedAt,
+
+      referenceId: item.saleReturn.id,
+      referenceNumber: item.saleReturn.returnNumber,
+
+      saleNumber:
+        item.saleReturn.sale?.saleNumber ?? null,
+
+      reason: item.disposition,
+
+      productId: item.productId,
+      productName:
+        item.saleItem?.productNameSnapshot ??
+        "Unknown Product",
+
+      sku: item.saleItem?.skuSnapshot ?? null,
+
+      batchId: null,
+      batchNumber: null,
+
+      quantity: toNumber(item.approvedBaseQuantity),
+
+      unitCost: null,
+      lossCost: item.costAmount?.toString() ?? "0.000000",
+    })
+  );
+
+  const results = [
+    ...writeOffResults,
+    ...returnLossResults,
+  ].sort(
+    (a, b) =>
+      new Date(b.date) - new Date(a.date)
+  );
+
+  const stockWriteOffs = results.filter(
+    (item) => item.lossType === "STOCK_WRITE_OFF"
+  );
+
+  const returnQuarantineLosses = results.filter(
+    (item) => item.lossType === "RETURN_QUARANTINE"
+  );
+
+  const returnWriteOffLosses = results.filter(
+    (item) => item.lossType === "RETURN_WRITE_OFF"
+  );
+
+  const totalLossCost = sumCosts(
+    results.map((item) => item.lossCost)
+  );
+
+  return {
+    summary: {
+      totalLossCount: results.length,
+
+      totalLossCost,
+
+      stockWriteOffCount: stockWriteOffs.length,
+
+      stockWriteOffCost: sumCosts(
+        stockWriteOffs.map((item) => item.lossCost)
+      ),
+
+      returnQuarantineCount:
+        returnQuarantineLosses.length,
+
+      returnQuarantineCost: sumCosts(
+        returnQuarantineLosses.map(
+          (item) => item.lossCost
+        )
+      ),
+
+      returnWriteOffCount:
+        returnWriteOffLosses.length,
+
+      returnWriteOffCost: sumCosts(
+        returnWriteOffLosses.map(
+          (item) => item.lossCost
+        )
+      ),
+    },
+
+    results,
+    total: results.length,
+  };
 };
 
 // --------------------------------------------------
 // COMPLETE REPORT EXPORT
 // --------------------------------------------------
 
-
 export const getReportExport = async (filters) => {
   const dateRange = validateDateRange(filters);
+
   const period = getPeriod(filters.period ?? "day");
 
   return withReportSnapshot(async (tx) => {
@@ -942,8 +2092,15 @@ export const getReportExport = async (filters) => {
       confirmedPaymentGroups,
       productSaleItems,
       categorySaleItems,
+      expenses,
+      inventoryProducts,
+      postedWriteOffs,
+      returnLossItems,
     ] = await Promise.all([
-      reportsRepository.findSalesForPeriod(dateRange, tx),
+      reportsRepository.findSalesForPeriod(
+        dateRange,
+        tx
+      ),
 
       reportsRepository.findApprovedReturnsForPeriod(
         dateRange,
@@ -969,6 +2126,25 @@ export const getReportExport = async (filters) => {
         dateRange,
         tx
       ),
+
+      reportsRepository.findPostedExpensesForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findInventoryProductsForExport(
+        tx
+      ),
+
+      reportsRepository.findPostedWriteOffsForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findReturnLossItemsForPeriod(
+        dateRange,
+        tx
+      ),
     ]);
 
     // ----------------------------------------------
@@ -976,6 +2152,15 @@ export const getReportExport = async (filters) => {
     // ----------------------------------------------
 
     const salesFinancials = calculateSalesSummary(sales);
+
+    const profitSummary = calculateProfitSummary(
+      salesFinancials,
+      expenses
+    );
+
+    const expenseSummary = calculateExpenseSummary(
+      expenses
+    );
 
     const overview = {
       period: {
@@ -997,6 +2182,16 @@ export const getReportExport = async (filters) => {
         restockedCostRecovery:
           salesFinancials.restockedCostRecovery,
       },
+
+      profit: {
+        grossProfit: profitSummary.grossProfit,
+        operatingExpenses:
+          profitSummary.operatingExpenses,
+        netProfit: profitSummary.netProfit,
+        expenseCount: profitSummary.expenseCount,
+      },
+
+      expenses: expenseSummary,
 
       returnActivity: calculateReturnActivity(
         approvedReturns
@@ -1028,22 +2223,12 @@ export const getReportExport = async (filters) => {
     const profitTrend = {
       period,
       timeZone: BUSINESS_TIME_ZONE,
-      results: groupSalesByPeriod(sales, period),
-    };
 
-    // ----------------------------------------------
-    // PROFITABILITY SORT HELPER
-    // ----------------------------------------------
-
-    const compareProfitability = (a, b) => {
-      const profitA = moneyToCost(a.adjustedGrossProfit);
-      const profitB = moneyToCost(b.adjustedGrossProfit);
-
-      if (profitA === profitB) {
-        return 0;
-      }
-
-      return profitA > profitB ? -1 : 1;
+      results: buildNetProfitTrend(
+        sales,
+        expenses,
+        period
+      ),
     };
 
     // ----------------------------------------------
@@ -1056,7 +2241,10 @@ export const getReportExport = async (filters) => {
 
     productResults.sort((a, b) => {
       return (
-        compareProfitability(a, b) ||
+        compareCosts(
+          b.adjustedGrossProfit,
+          a.adjustedGrossProfit
+        ) ||
         a.productName.localeCompare(b.productName)
       );
     });
@@ -1071,7 +2259,10 @@ export const getReportExport = async (filters) => {
 
     categoryResults.sort((a, b) => {
       return (
-        compareProfitability(a, b) ||
+        compareCosts(
+          b.adjustedGrossProfit,
+          a.adjustedGrossProfit
+        ) ||
         a.categoryName.localeCompare(b.categoryName)
       );
     });
@@ -1125,7 +2316,8 @@ export const getReportExport = async (filters) => {
         page: 1,
         limit: sortedReturns.length,
         total: sortedReturns.length,
-        totalPages: sortedReturns.length > 0 ? 1 : 0,
+        totalPages:
+          sortedReturns.length > 0 ? 1 : 0,
       },
 
       refundPayouts: {
@@ -1142,6 +2334,23 @@ export const getReportExport = async (filters) => {
     };
 
     // ----------------------------------------------
+    // EXPENSES REPORT
+    // ----------------------------------------------
+
+    const sortedExpenses = [...expenses].sort(
+      (a, b) =>
+        new Date(b.expenseDate) - new Date(a.expenseDate)
+    );
+
+    const expensesReport = {
+      summary: expenseSummary,
+
+      results: sortedExpenses,
+
+      total: sortedExpenses.length,
+    };
+
+    // ----------------------------------------------
     // PERIOD COMPARISON
     // ----------------------------------------------
 
@@ -1154,70 +2363,59 @@ export const getReportExport = async (filters) => {
         dateRange.startDate.getTime() - duration
       ),
 
-      endDate: new Date(dateRange.startDate.getTime()),
+      endDate: new Date(
+        dateRange.startDate.getTime()
+      ),
     };
 
-    const previousSales =
-      await reportsRepository.findSalesForPeriod(
+    const [
+      previousSales,
+      previousExpenses,
+    ] = await Promise.all([
+      reportsRepository.findSalesForPeriod(
         previousRange,
         tx
+      ),
+
+      reportsRepository.findPostedExpensesForPeriod(
+        previousRange,
+        tx
+      ),
+    ]);
+
+    const comparison = buildProfitComparison(
+      dateRange,
+      previousRange,
+      sales,
+      previousSales,
+      expenses,
+      previousExpenses
+    );
+
+    // ----------------------------------------------
+    // BUILD INVENTORY REPORTS
+    // ----------------------------------------------
+
+    const inventoryProductRows =
+      buildInventoryProductRows(inventoryProducts);
+
+    const expiryReport = buildExpiryReport(
+      inventoryProducts
+    );
+
+    const lowStockReport = buildLowStockReport(
+      inventoryProductRows
+    );
+
+    const inventoryValuationReport =
+      buildInventoryValuationReport(
+        inventoryProductRows
       );
 
-    const current = calculateSalesSummary(sales);
-    const previous = calculateSalesSummary(previousSales);
-
-    const calculateChange = (currentValue, previousValue) => {
-      const currentAmount = Number(currentValue);
-      const previousAmount = Number(previousValue);
-
-      if (previousAmount === 0) {
-        return null;
-      }
-
-      return Number(
-        (
-          ((currentAmount - previousAmount) /
-            Math.abs(previousAmount)) *
-          100
-        ).toFixed(2)
-      );
-    };
-
-    const comparison = {
-      current: {
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-        ...current,
-      },
-
-      previous: {
-        startDate: previousRange.startDate,
-        endDate: previousRange.endDate,
-        ...previous,
-      },
-
-      changes: {
-        grossSalesPercentage: calculateChange(
-          current.grossSales,
-          previous.grossSales
-        ),
-
-        netRevenuePercentage: calculateChange(
-          current.netRevenue,
-          previous.netRevenue
-        ),
-
-        adjustedGrossProfitPercentage: calculateChange(
-          current.adjustedGrossProfit,
-          previous.adjustedGrossProfit
-        ),
-
-        saleCountPercentage: calculateChange(
-          String(current.saleCount),
-          String(previous.saleCount)
-        ),
-      },
-    };
+    const lossReport = buildLossReport(
+      postedWriteOffs,
+      returnLossItems
+    );
 
     // ----------------------------------------------
     // COMPLETE EXPORT RESPONSE
@@ -1252,6 +2450,100 @@ export const getReportExport = async (filters) => {
       },
 
       returnsReport,
+
+      expensesReport,
+
+      expiryReport,
+
+      lowStockReport,
+
+      inventoryValuationReport,
+
+      lossReport,
     };
+  });
+};
+
+
+// --------------------------------------------------
+// EXPIRY REPORT SERVICE
+// --------------------------------------------------
+
+export const getExpiryReport = async () => {
+  return withReportSnapshot(async (tx) => {
+    const inventoryProducts =
+      await reportsRepository.findInventoryProductsForExport(
+        tx
+      );
+
+    return buildExpiryReport(inventoryProducts);
+  });
+};
+
+// --------------------------------------------------
+// LOW STOCK REPORT SERVICE
+// --------------------------------------------------
+
+export const getLowStockReport = async () => {
+  return withReportSnapshot(async (tx) => {
+    const inventoryProducts =
+      await reportsRepository.findInventoryProductsForExport(
+        tx
+      );
+
+    const inventoryProductRows =
+      buildInventoryProductRows(inventoryProducts);
+
+    return buildLowStockReport(inventoryProductRows);
+  });
+};
+
+// --------------------------------------------------
+// INVENTORY VALUATION REPORT SERVICE
+// --------------------------------------------------
+
+export const getInventoryValuationReport = async () => {
+  return withReportSnapshot(async (tx) => {
+    const inventoryProducts =
+      await reportsRepository.findInventoryProductsForExport(
+        tx
+      );
+
+    const inventoryProductRows =
+      buildInventoryProductRows(inventoryProducts);
+
+    return buildInventoryValuationReport(
+      inventoryProductRows
+    );
+  });
+};
+
+// --------------------------------------------------
+// LOSS REPORT SERVICE
+// --------------------------------------------------
+
+export const getLossReport = async (filters) => {
+  const dateRange = validateDateRange(filters);
+
+  return withReportSnapshot(async (tx) => {
+    const [
+      writeOffs,
+      returnLossItems,
+    ] = await Promise.all([
+      reportsRepository.findPostedWriteOffsForPeriod(
+        dateRange,
+        tx
+      ),
+
+      reportsRepository.findReturnLossItemsForPeriod(
+        dateRange,
+        tx
+      ),
+    ]);
+
+    return buildLossReport(
+      writeOffs,
+      returnLossItems
+    );
   });
 };
